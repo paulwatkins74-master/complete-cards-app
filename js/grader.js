@@ -1,5 +1,5 @@
-/* Scan & grade screen: guides the photos, rejects ones that aren't good enough,
- * then grades the card automatically and identifies it from the catalogue. */
+/* Scan & grade screen: guides the photos, grades every photo automatically with a
+ * confidence % (lowered by blur, glare, angle or low detail) and identifies the card. */
 (function () {
   'use strict';
   var V = window.Vision, S = window.Store, G = window.Standards;
@@ -60,7 +60,7 @@
       '<div id="scanResult"></div></div>';
 
     function ready(id) {
-      if (id !== 'front' && !(state.front && state.front.quality.ok)) { note(id, 'fail', 'Take a good front photo first.'); return false; }
+      if (id !== 'front' && !state.front) { note(id, 'fail', 'Take the front photo first.'); return false; }
       return true;
     }
     // Full-screen progress while a photo is checked, so it never looks stuck. Errors show with a retry.
@@ -87,7 +87,7 @@
       busyEl.querySelector('[data-x]').onclick = hideBusy;
       note(id, 'fail', title);
     }
-    function process(id, data) {
+    function process(id, data, info) {
       note(id, 'busy', 'Checking the photo…');
       showBusy(1);
       watchdog = setTimeout(function () { failBusy(id, 'This is taking too long.', 'No result after 25 seconds.'); }, 25000);
@@ -96,7 +96,7 @@
         if (!live()) return;
         var t0 = Date.now();
         try {
-          state[id] = V.analyse(data, id, state.front);
+          state[id] = V.analyse(data, id, state.front, info);
           if (id === 'front') state.pick = 0;
         } catch (e) { failBusy(id, 'Something went wrong reading that photo.', (e && e.message) || String(e)); return; }
         showBusy(3);
@@ -105,8 +105,8 @@
           try { renderStep(id); renderResult(); }
           catch (e) { failBusy(id, 'The photo was read, but showing the result failed.', (e && e.message) || String(e)); return; }
           hideBusy();
-          // show the answer straight away: which card it is and its grade (or the photo checks if it was rejected)
-          var target = state[id] && state[id].quality.ok ? root.querySelector('#scanResult') : stepEl(id);
+          // show the answer straight away: which card it is and its grade
+          var target = root.querySelector('#scanResult');
           if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
           if (window.console) console.log('scan ' + id + ' checked in ' + (Date.now() - t0) + ' ms');
         }, 40);
@@ -129,7 +129,7 @@
         if (!ready(id)) return;
         window.Camera.open({
           title: { front: 'Front of the card', back: 'Back of the card', shine: 'Shine photo' }[id], shine: id === 'shine', tip: step.camTip,
-          onCapture: function (data) { process(id, data); },
+          onCapture: function (data, info) { process(id, data, info); },
           onError: function (e) { failBusy(id, 'The camera photo couldn\'t be saved.', (e && e.message) || String(e)); },
           onFallback: function (kind) {
             var inp = root.querySelector('[data-file="' + id + '"]' + (kind === 'camera-app' ? '[data-app]' : ':not([data-app])'));
@@ -150,11 +150,11 @@
     function renderStep(id) {
       var r = state[id], el = stepEl(id), out = el.querySelector('[data-out]'), chip = el.querySelector('[data-chip]');
       if (!r) return;
-      var ok = r.quality.ok;
-      chip.className = 'chip ' + (ok ? 'ok' : 'fail');
-      chip.textContent = ok ? 'Good photo' : 'Retake';
+      var cf = r.quality.confidence, lvl = confLevel(cf);
+      chip.className = 'chip ' + lvl;
+      chip.textContent = 'Graded · ' + cf + '% sure';
       el.querySelector('[data-label]').textContent = 'Retake photo';
-      out.innerHTML = (ok ? '' : '<p class="small bad"><b>This photo can\'t be graded.</b> Fix the problems marked ✕ and take it again.</p>') +
+      out.innerHTML = (cf >= 80 ? '' : '<p class="small"><b>Graded with lower confidence (' + cf + '%).</b> Fix the items marked ✕ or ! and retake it to raise it.</p>') +
         '<ul class="checks">' + r.quality.checks.map(function (k) {
           return '<li class="' + k.status + '"><b>' + (k.status === 'pass' ? '✓' : k.status === 'warn' ? '!' : '✕') + '</b><span><strong>' + esc(k.label) + '.</strong> ' + esc(k.detail) + '</span></li>';
         }).join('') + '</ul>';
@@ -166,9 +166,9 @@
 
     function renderResult() {
       var box = root.querySelector('#scanResult'), F = state.front;
-      if (!F || !F.quality.ok) { box.innerHTML = ''; return; }
-      var B = state.back && state.back.quality.ok ? state.back : null;
-      var Sh = state.shine && state.shine.quality.ok ? state.shine : null;
+      if (!F) { box.innerHTML = ''; return; }
+      var B = state.back || null, Sh = state.shine || null;
+      var conf = gradeConfidence(F, B, Sh);
       var all = G.evaluateAll(F, B, Sh), std = all[getStd()] ? getStd() : 'psa', g = all[std], C = S.COND[g.condition];
       var matches = identify(F);
       var chosen = matches[state.pick] && matches[state.pick].card;
@@ -183,9 +183,11 @@
           return '<button role="tab" class="std' + (x.id === std ? ' on' : '') + '" aria-selected="' + (x.id === std) + '" data-std="' + x.id + '">' + esc(x.name) + ' rules</button>';
         }).join('') + '</div>' +
         '<div class="grade-row"><div class="grade-big"><span>' + g.grade + '</span><small>' + esc(g.label) + '<br>' + esc(g.full) + '</small></div>' +
+        '<div class="conf ' + confLevel(conf.pct) + '"><b>' + conf.pct + '%</b><small>sure</small></div>' +
         '<div><p class="cond">Complete Cards condition: <b>' + esc(C.name) + '</b> ' + '★'.repeat(C.stars) + '</p>' +
         '<p class="muted small">About ' + C.range + ' of the Mint price. ' + (missing.length ? 'Not checked yet: ' + missing.join(' and ') + '. Add ' + (missing.length > 1 ? 'those photos' : 'that photo') + ' for a complete grade.' : 'Front, back and surface all checked.') + '</p>' +
         '<p class="muted small">On the other scales: ' + esc(others.join(' · ')) + '</p></div></div>' +
+        (conf.tips.length ? '<div class="conf-tips"><b>To raise the ' + conf.pct + '%:</b><ul>' + conf.tips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul></div>' : '') +
         '<div class="subgrades">' + g.areas.map(function (a) {
           return '<div><small>' + a.name + (g.subgrades ? ' subgrade' : '') + '</small><b>' + (a.grade == null ? '—' : a.grade) + '</b>' + (a.grade == null ? '<small class="muted">' + (a.key === 'centring' ? 'no border' : 'not checked') + '</small>' : '') + '</div>';
         }).join('') + '</div>' +
@@ -214,23 +216,46 @@
       };
     }
     function fmt(v) { return v == null ? 'not checked' : v; }
+    function confLevel(p) { return p >= 80 ? 'ok' : p >= 55 ? 'warn' : 'fail'; }
+    // Overall confidence: the front photo counts most; missing or weak back and shine photos lower it.
+    function gradeConfidence(F, B, Sh) {
+      var p = F.quality.penalty || 0, tips = [];
+      p += B ? Math.round((B.quality.penalty || 0) * 0.35) : 6;
+      p += Sh ? Math.round((Sh.quality.penalty || 0) * 0.35) : 10;
+      [[F, 'Front'], [B, 'Back'], [Sh, 'Shine photo']].forEach(function (x) {
+        if (!x[0]) return;
+        x[0].quality.checks.forEach(function (k) {
+          if (k.status !== 'pass' && k.id !== 'size') tips.push(x[1] + ': ' + k.detail);
+        });
+      });
+      if (!B) tips.push('Add a photo of the back.');
+      if (!Sh) tips.push('Add the shine photo so the surface is checked.');
+      return { pct: Math.max(5, Math.min(99, 100 - p)), tips: tips };
+    }
 
     function identify(F) {
       var cards = S.cardList().filter(function (c) { return c.sig; });
       if (!cards.length || !F.sigs) return [];
       return V.identify(F.sigs, cards, 6);
     }
+    function F() { return state.front; }
+    // How sure a catalogue match is: how close the fingerprint is, lowered a little by a poor photo.
+    function matchConf(m, front) {
+      var base = (1 - m.distance / 0.3) * 100, q = front && front.quality.confidence != null ? front.quality.confidence : 100;
+      return Math.max(1, Math.min(99, Math.round(base * (0.7 + 0.3 * q / 100))));
+    }
     function identifyHtml(matches, chosen, g) {
       if (!matches.length) return '<section class="panel"><h3>Which card is it?</h3><p class="muted">This catalogue has no card fingerprints yet, so the card can\'t be identified automatically. Search for it above and add it with the condition shown.</p></section>';
-      var best = matches[0], close = best.distance < 0.15;
+      var best = matches[0], close = best.distance < 0.15, bestConf = matchConf(best, F());
       var strong = best.distance < 0.11 && (!matches[1] || matches[1].distance - best.distance > 0.04);
       var same = close && matches.filter(function (m) { return m.distance - best.distance < 0.02; }).length > 1;
       var C = S.COND[g.condition];
       return '<section class="panel"><h3>Which card is it?</h3>' +
-        '<p class="muted small">' + (strong ? 'Identified from the Complete Cards catalogue.' : same ? 'Several versions of this card look alike (for example parallels). Pick the one you have.' : 'Not a confident match. Pick the right card below, or search for it above.') + '</p>' +
+        '<p class="best-match">Best match: <b>' + esc(best.card.name) + '</b> <span class="conf-pill ' + confLevel(bestConf) + '">' + bestConf + '% sure</span></p>' +
+        '<p class="muted small">' + (strong ? 'Identified from the Complete Cards catalogue.' : same ? 'Several versions of this card look alike (for example parallels). Pick the one you have.' : 'If that isn\'t your card, tap the right one below or search for it above.') + '</p>' +
         '<div class="matches">' + matches.map(function (m, i) {
           var c = m.card, s = S.sets()[c.setKey] || {}, src = S.img(c.sport, c.front);
-          var conf = Math.max(0, Math.min(99, Math.round((1 - m.distance / 0.25) * 100)));
+          var conf = matchConf(m, F());
           return '<button class="match' + (m.card === chosen ? ' on' : '') + '" data-pick="' + i + '">' +
             (src ? '<img src="' + esc(src) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">' : '<span class="noimg">No image</span>') +
             '<span><b>' + esc(c.name) + '</b><small>' + esc(s.name) + ' · #' + esc(c.no) + '</small><small>' + (c.price ? money(c.price) + ' Mint' : 'No price') + ' · ' + conf + '% match</small></span></button>';

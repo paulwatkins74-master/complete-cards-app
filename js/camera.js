@@ -203,10 +203,14 @@
       el.classList.add('cam-snap');
       hint.textContent = 'Got it.';
       // Use the same video frame the live checks just passed (consistent on every phone).
-      var data = null, err = null;
-      try { data = frame(2400).data; } catch (e) { err = e; }
+      var data = null, err = null, info = {};
+      try {
+        var fr = frame(2400), g = guideInVideo(), k = fr.k;
+        data = fr.data;
+        info.quad = [[g.x * k, g.y * k], [(g.x + g.w) * k, g.y * k], [(g.x + g.w) * k, (g.y + g.h) * k], [g.x * k, (g.y + g.h) * k]];
+      } catch (e) { err = e; }
       close();
-      if (data) opts.onCapture(data);
+      if (data) opts.onCapture(data, info);
       else if (opts.onError) opts.onError(err);
     }
 

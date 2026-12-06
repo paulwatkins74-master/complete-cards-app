@@ -326,35 +326,31 @@
   function checkQuality(full, found, rect, shine) {
     var checks = [];
     function add(id, label, status, detail) { checks.push({ id: id, label: label, status: status, detail: detail }); }
-    if (!found.quad) {
-      add('found', 'Card found', 'fail', found.areaFrac < 0.04
-        ? 'No card found. Lay the card on a plain, dark background that contrasts with its edges, and fill most of the photo with it.'
-        : 'The card\'s outline isn\'t clear. Use a plain background that contrasts with the card\'s edges.');
-      return { checks: checks, ok: false };
-    }
-    add('found', 'Card found', 'pass', 'Card outline detected.');
+    if (found.forced) {
+      add('found', 'Card outline', 'fail', 'The card\'s edges weren\'t clear against the background, so it was graded from the area inside the outline and small corner or edge wear may be missed. Lay it on a plain, dark surface for a surer grade.');
+    } else add('found', 'Card outline', 'pass', 'Card outline detected.');
     var q = found.quad, w = full.width, h = full.height, mx = w * 0.01, my = h * 0.01;
     var inside = q.every(function (p) { return p[0] > mx && p[1] > my && p[0] < w - mx && p[1] < h - my; });
-    add('framing', 'Whole card in the photo', inside && found.touches < 0.02 ? 'pass' : 'fail',
-      inside && found.touches < 0.02 ? 'All four edges and corners are in view.' : 'Part of the card is cut off or touching the edge of the photo. Leave a small gap around the card.');
+    if (!found.forced) add('framing', 'Whole card in the photo', inside && found.touches < 0.02 ? 'pass' : 'fail',
+      inside && found.touches < 0.02 ? 'All four edges and corners are in view.' : 'Part of the card may be cut off or touching the edge of the photo. Leave a small gap around the card.');
     var top = dist(q[0], q[1]), bottom = dist(q[3], q[2]), left = dist(q[0], q[3]), right = dist(q[1], q[2]);
     var cardW = (top + bottom) / 2, cardH = (left + right) / 2, shortSide = Math.min(cardW, cardH);
     var pxmm = shortSide / CARD_W_MM;
-    add('resolution', 'Detail', shortSide < 700 ? 'fail' : shortSide < 1100 ? 'warn' : 'pass',
+    add('resolution', 'Detail', shortSide < 450 ? 'fail' : shortSide < 900 ? 'warn' : 'pass',
       Math.round(shortSide) + ' pixels across the card (' + pxmm.toFixed(1) + ' per mm). ' +
-      (shortSide < 700 ? 'Too little detail to check corners and edges. Move closer so the card fills the frame, or use the main camera at full resolution.'
-        : shortSide < 1100 ? 'Enough to grade, but closer gives a more reliable result.' : 'Plenty of detail.'));
+      (shortSide < 450 ? 'Low detail, so small corner and edge wear may be missed. Move closer so the card fills the outline.'
+        : shortSide < 900 ? 'Good enough to grade. Closer gives a surer result.' : 'Plenty of detail.'));
     var skew = Math.max(Math.abs(top - bottom) / Math.max(top, bottom), Math.abs(left - right) / Math.max(left, right));
     if (!shine) {
-      add('angle', 'Straight-on', skew > 0.12 ? 'fail' : skew > 0.06 ? 'warn' : 'pass',
+      add('angle', 'Straight-on', skew > 0.15 ? 'fail' : skew > 0.07 ? 'warn' : 'pass',
         skew > 0.06 ? 'The photo was taken at an angle. Hold the phone flat, directly above the card.' : 'Photo is square to the card.');
       var aspect = Math.min(cardW, cardH) / Math.max(cardW, cardH), std = CARD_W_MM / CARD_H_MM, ad = Math.abs(aspect - std) / std;
       if (ad > 0.06) add('size', 'Standard card shape', 'warn', 'The card isn\'t standard size (63 × 88 mm), or the photo is angled. Results may be less accurate.');
-    } else if (skew > 0.3) add('angle', 'Tilt', 'fail', 'Tilted too far. Tilt the card just enough for the light to shine across it.');
+    } else if (skew > 0.35) add('angle', 'Tilt', 'warn', 'Tilted a lot. Tilt the card just enough for the light to shine across it.');
     // focus: how quickly the card edge rises against the background, in mm
     var rise = found.edgeRisePx, riseMm = rise != null ? rise / pxmm : null;
-    add('focus', 'Sharp focus', riseMm == null ? 'warn' : riseMm > 0.45 ? 'fail' : riseMm > 0.28 ? 'warn' : 'pass',
-      riseMm == null ? 'Couldn\'t measure focus.' : riseMm > 0.45 ? 'The photo is blurry. Tap the card on screen to focus, hold still, and use good light.'
+    add('focus', 'Sharp focus', riseMm == null ? 'warn' : riseMm > 0.6 ? 'fail' : riseMm > 0.32 ? 'warn' : 'pass',
+      riseMm == null ? 'Couldn\'t measure focus on the card\'s edge.' : riseMm > 0.6 ? 'The photo is blurry, so fine wear may be missed. Hold still and let the camera focus, in good light.'
         : riseMm > 0.28 ? 'Slightly soft. A sharper photo gives a more reliable corner and edge check.' : 'In focus.');
     // glare and exposure on the straightened card
     var c = rectCardRegion(rect), d = c.data, n = c.width * c.height, clipped = 0, sum = 0;
@@ -364,12 +360,45 @@
       sum += luma(r, g, b);
     }
     var glare = clipped / n, mean = sum / n;
-    if (shine) return { checks: checks, ok: !checks.some(function (k) { return k.status === 'fail'; }), pxPerMm: pxmm, cardPx: shortSide };
-    add('glare', 'No glare', glare > 0.02 ? 'fail' : glare > 0.005 ? 'warn' : 'pass',
+    if (shine) return finish({ checks: checks, pxPerMm: pxmm, cardPx: shortSide });
+    add('glare', 'No glare', glare > 0.04 ? 'fail' : glare > 0.008 ? 'warn' : 'pass',
       glare > 0.005 ? 'There\'s glare on the card (' + (glare * 100).toFixed(1) + '% washed out). Turn off the flash, move away from direct light, or remove the sleeve.' : 'No glare found.');
-    add('light', 'Lighting', mean < 45 ? 'fail' : mean < 70 || mean > 235 ? 'warn' : 'pass',
-      mean < 45 ? 'Too dark. Use brighter, even light.' : mean < 70 ? 'A bit dark. Brighter, even light helps.' : mean > 235 ? 'Very bright. Reduce the light or exposure.' : 'Good lighting.');
-    return { checks: checks, ok: !checks.some(function (k) { return k.status === 'fail'; }), pxPerMm: pxmm, cardPx: shortSide };
+    add('light', 'Lighting', mean < 35 ? 'fail' : mean < 70 || mean > 235 ? 'warn' : 'pass',
+      mean < 35 ? 'Too dark. Use brighter, even light.' : mean < 70 ? 'A bit dark. Brighter, even light helps.' : mean > 235 ? 'Very bright. Reduce the light or exposure.' : 'Good lighting.');
+    return finish({ checks: checks, pxPerMm: pxmm, cardPx: shortSide });
+  }
+  // How sure the grade from this photo is (5-99%). Problems lower it; nothing blocks grading.
+  var PENALTY = {
+    found: { fail: 35 }, framing: { fail: 20 }, resolution: { fail: 25, warn: 10 }, angle: { fail: 20, warn: 8 },
+    size: { warn: 5 }, focus: { fail: 30, warn: 12 }, glare: { fail: 20, warn: 8 }, light: { fail: 20, warn: 8 }, shine: { fail: 25, warn: 10 }
+  };
+  function finish(qy) {
+    var p = 0;
+    qy.checks.forEach(function (k) { p += (PENALTY[k.id] || {})[k.status] || 0; });
+    qy.penalty = p;
+    qy.confidence = Math.max(5, Math.min(99, 100 - p));
+    qy.ok = !qy.checks.some(function (k) { return k.status === 'fail'; });
+    return qy;
+  }
+  // An outline that's far from a card's shape is a mis-detection (busy background), not the card.
+  function plausible(q, shine) {
+    var top = dist(q[0], q[1]), bottom = dist(q[3], q[2]), left = dist(q[0], q[3]), right = dist(q[1], q[2]);
+    var skew = Math.max(Math.abs(top - bottom) / Math.max(top, bottom), Math.abs(left - right) / Math.max(left, right));
+    var w = (top + bottom) / 2, h = (left + right) / 2, aspect = Math.min(w, h) / Math.max(w, h), std = CARD_W_MM / CARD_H_MM;
+    var cross = 0, sign = 0, convex = true;
+    for (var i = 0; i < 4; i++) {
+      var a = q[i], b = q[(i + 1) % 4], c = q[(i + 2) % 4];
+      cross = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+      if (sign && Math.sign(cross) !== sign) convex = false;
+      sign = Math.sign(cross) || sign;
+    }
+    return convex && skew < (shine ? 0.45 : 0.25) && Math.abs(aspect - std) / std < (shine ? 0.35 : 0.2);
+  }
+  // When the card's outline can't be found, assume it sits in the camera outline (or the middle of the photo).
+  function guessQuad(full) {
+    var w = full.width, h = full.height, gh = Math.min(h * 0.8, w * 0.88 * CARD_H_MM / CARD_W_MM), gw = gh * CARD_W_MM / CARD_H_MM;
+    var x = (w - gw) / 2, y = (h - gh) / 2;
+    return [[x, y], [x + gw, y], [x + gw, y + gh], [x, y + gh]];
   }
 
   // ---------- straighten ----------
@@ -718,21 +747,36 @@
   function toCondition(g) { return g >= 9 ? 'M' : g >= 7 ? 'LD' : g >= 5 ? 'F' : g >= 3 ? 'U' : 'HD'; }
 
   // Full analysis of one photo.
-  function analyse(full, side, frontResult) {
+  // opts.quad: where the card should be (the camera outline), used if the card's own outline isn't found.
+  function analyse(full, side, frontResult, opts) {
+    opts = opts || {};
     var found = findCard(full);
-    var rect = found.quad ? straighten(full, found) : null;
+    if (found.quad && !plausible(found.quad, side === 'shine')) { found.rejectedQuad = found.quad; found.quad = null; }
+    if (!found.quad) {
+      var gq = opts.quad && opts.quad.length === 4 ? opts.quad : guessQuad(full);
+      // pull in slightly so a rough outline sits on the card, not the table (the background mustn't read as wear)
+      var cx = (gq[0][0] + gq[1][0] + gq[2][0] + gq[3][0]) / 4, cy = (gq[0][1] + gq[1][1] + gq[2][1] + gq[3][1]) / 4;
+      found.quad = gq.map(function (p) {
+        var x = cx + (p[0] - cx) * 0.96, y = cy + (p[1] - cy) * 0.96;
+        return [Math.max(0, Math.min(full.width - 1, x)), Math.max(0, Math.min(full.height - 1, y))];
+      });
+      found.forced = true; found.edgeRisePx = null;
+      found.threshold = -1; // the card can't be told from the background, so treat the whole outline as card
+    }
+    var rect = straighten(full, found);
     var shine = side === 'shine';
     var quality = checkQuality(full, found, rect, shine);
     var out = { side: side || 'front', found: found, rect: rect, quality: quality };
-    if (!rect) return out;
     if (shine) {
       out.surface = inspectShine(rect, frontResult && frontResult.rect);
-      if (out.surface.coverage < 0.3) {
-        quality.checks.push({ id: 'shine', label: 'Light across the card', status: 'fail',
-          detail: 'Only ' + Math.round(out.surface.coverage * 100) + '% of the card is shining. Tilt the card toward a lamp or window until most of it reflects the light.' });
-        quality.ok = false;
-      } else quality.checks.push({ id: 'shine', label: 'Light across the card', status: 'pass', detail: Math.round(out.surface.coverage * 100) + '% of the surface checked in the reflection.' });
-      out.sub = { surface: quality.ok ? out.surface.score : null };
+      var cov = out.surface.coverage;
+      quality.checks.push(cov < 0.15 ? { id: 'shine', label: 'Light across the card', status: 'fail',
+          detail: 'Only ' + Math.round(cov * 100) + '% of the card is shining, so most of the surface was judged without the reflection. Tilt the card toward a lamp or window until most of it reflects the light.' }
+        : cov < 0.4 ? { id: 'shine', label: 'Light across the card', status: 'warn',
+          detail: Math.round(cov * 100) + '% of the card is shining. More of it in the reflection gives a surer surface check.' }
+        : { id: 'shine', label: 'Light across the card', status: 'pass', detail: Math.round(cov * 100) + '% of the surface checked in the reflection.' });
+      finish(quality);
+      out.sub = { surface: out.surface.score };
       return out;
     }
     out.centring = measureCentring(rect);

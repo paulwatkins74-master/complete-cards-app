@@ -429,3 +429,16 @@ html.cam-open, html.cam-open body { overflow: hidden; }
 .busy-detail { color: #b7c4dc; word-break: break-word; }
 .busy .btnrow { justify-content: center; }
 .busy .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255,255,255,.5); }
+
+/* confidence: every photo is graded, with how sure the result is */
+.chip.warn { background: #fdf3d7; color: #8a5a00; }
+.conf { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 78px; height: 78px; border-radius: 50%; border: 4px solid currentColor; line-height: 1; }
+.conf b { font-family: var(--head); font-size: 1.45rem; font-weight: 800; }
+.conf small { font-size: .7rem; text-transform: uppercase; letter-spacing: .5px; margin-top: 2px; }
+.conf.ok { color: var(--green); } .conf.warn { color: #b7791f; } .conf.fail { color: #c53030; }
+.conf-tips { margin: 12px 0 4px; padding: 10px 12px; border-radius: 10px; background: #fff8e6; border: 1px solid #f3dfa6; font-size: .88rem; }
+.conf-tips ul { margin: 6px 0 0; padding-left: 18px; }
+.conf-tips li { margin: 3px 0; }
+.best-match { font-size: 1.05rem; margin: 4px 0 6px; }
+.conf-pill { display: inline-block; font-size: .78rem; font-weight: 700; padding: 2px 9px; border-radius: 99px; margin-left: 4px; vertical-align: middle; }
+.conf-pill.ok { background: #dcf5e5; color: #05602f; } .conf-pill.warn { background: #fdf3d7; color: #8a5a00; } .conf-pill.fail { background: #fde2e2; color: #9b1c1c; }
