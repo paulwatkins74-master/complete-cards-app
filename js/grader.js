@@ -230,9 +230,7 @@
       state.ocr = null;
       var F = state.front, O = window.OCR;
       if (!O || !O.available() || !F || !F.rect) return;
-      var fp = identify(F);
-      if (fp[0] && matchConf(fp[0], F) >= 75) return;
-      state.ocr = { status: 'running' };
+      state.ocr = { status: 'running' }; // always: the name confirms the player and rules out other players
       O.readName(F.rect, S.cardList()).then(function (res) {
         if (state.front !== F) return;
         state.ocr = { status: 'done', names: res.names, text: res.text }; state.pick = 0;
@@ -248,21 +246,42 @@
       var b = 1; F.sigs.forEach(function (sg) { b = Math.min(b, V.sigDistance(sg, c.sig)); });
       return b;
     }
-    // Which card: by the name read off the card when there is one, otherwise by the picture.
+    // Which card. The printed name (when read) settles the player; the picture picks the version.
+    // Alternatives are only that player's other versions (parallels, inserts), never other players,
+    // unless neither the name nor the picture is sure.
+    function versionsOf(F, name) {
+      var ms = S.cardList().filter(function (c) { return c.name === name; }).map(function (c) {
+        var d = bestDistance(F, c), m = { card: c, distance: d };
+        if (d != null) m.conf = matchConf(m, F);
+        return m;
+      });
+      ms.sort(function (a, b) { // closest picture first; cards with no picture after, priced ones first
+        return (a.distance == null ? 1 : a.distance) - (b.distance == null ? 1 : b.distance) || (b.card.price || 0) - (a.card.price || 0);
+      });
+      return ms;
+    }
     function identification(F) {
-      var o = state.ocr;
-      if (o && o.status === 'done' && o.names && o.names.length) {
-        var top = o.names[0], ms = top.cards.map(function (c) { return { card: c, distance: bestDistance(F, c) }; });
-        ms.sort(function (a, b) { // closest picture first; cards with no picture after, priced ones first
-          return (a.distance == null ? 1 : a.distance) - (b.distance == null ? 1 : b.distance) || (b.card.price || 0) - (a.card.price || 0);
-        });
-        var pc = Math.round(95 * Math.min(1, top.score));
-        ms.forEach(function (m) { m.conf = pc; });
-        return { mode: 'name', matches: ms.slice(0, 12), conf: pc, name: top.name, versions: ms.length };
-      }
       var fp = identify(F);
       fp.forEach(function (m) { m.conf = matchConf(m, F); });
-      return { mode: 'picture', matches: fp, conf: fp[0] ? fp[0].conf : 0 };
+      var pic = fp[0], o = state.ocr, named = o && o.status === 'done' && o.names && o.names.length ? o.names[0] : null;
+      if (named) {
+        var pc = Math.round(95 * Math.min(1, named.score));
+        if (pic && pic.conf >= 75 && pic.card.name !== named.name) {
+          // a strong picture match beats a misread name; that player's versions first, then the name that was read
+          var a = versionsOf(F, pic.card.name), b2 = versionsOf(F, named.name);
+          a.concat(b2).forEach(function (m) { if (m.conf == null) m.conf = Math.round(pc / 2); });
+          return { mode: 'picture', matches: a.concat(b2).slice(0, 12), conf: pic.conf, versions: a.length };
+        }
+        var ms = versionsOf(F, named.name), agree = pic && pic.card.name === named.name;
+        ms.forEach(function (m) { m.conf = Math.max(m.conf || 0, agree && m.card === pic.card ? Math.max(pc, 97) : pc); });
+        return { mode: 'name', matches: ms.slice(0, 12), conf: ms[0].conf, name: named.name, versions: ms.length, agree: agree };
+      }
+      if (pic && pic.conf >= 60) {
+        var vs = versionsOf(F, pic.card.name);
+        vs.forEach(function (m) { if (m.conf == null) m.conf = Math.round(pic.conf * 0.6); });
+        return { mode: 'picture', matches: vs.slice(0, 12), conf: pic.conf, versions: vs.length };
+      }
+      return { mode: 'picture', matches: fp, conf: pic ? pic.conf : 0, weak: true };
     }
     function confLevel(p) { return p >= 80 ? 'ok' : p >= 55 ? 'warn' : 'fail'; }
     // Overall confidence: the front photo counts most; missing or weak back and shine photos lower it.
@@ -324,16 +343,17 @@
       }
       var c0 = chosen || ms[0].card, s0 = S.sets()[c0.setKey] || {}, cf = (ms[state.pick] || ms[0]).conf;
       var lead = id.mode === 'name'
-        ? 'Name read from the card' + (id.versions > 1 ? '. ' + id.versions + ' versions of this player are in the catalogue: tap yours below.' : '.')
-        : cf >= 75 ? 'Matched to the picture on Complete Cards.' : 'Best guess from the picture. Not right? Tap the right card below or search above.';
+        ? (id.agree ? 'Name read from the card and matched to its picture.' : 'Name read from the card.') + (id.versions > 1 ? ' ' + id.versions + ' versions of this player are in the catalogue: check it\'s yours below.' : '')
+        : id.weak ? 'Best guess from the picture. Not right? Tap the right card below or search above.'
+          : 'Matched to the picture on Complete Cards.' + (id.versions > 1 ? ' Other versions of this player are below.' : '');
       var list = ms.map(function (m, i) {
         var c = m.card, s = S.sets()[c.setKey] || {}, src = S.img(c.sport, c.front);
         return '<button class="match' + (m.card === chosen ? ' on' : '') + '" data-pick="' + i + '">' +
           (src ? '<img src="' + esc(src) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">' : '<span class="noimg">No picture</span>') +
           '<span><b>' + esc(c.name) + '</b><small>' + esc(s.name) + ' · #' + esc(c.no) + '</small><small>' + (c.price ? money(c.price) + ' Mint' : 'No price') +
-          (id.mode === 'picture' ? ' · ' + m.conf + '% match' : '') + '</small></span></button>';
+          (m.distance != null ? ' · ' + matchConf(m, state.front) + '% match' : '') + '</small></span></button>';
       }).join('');
-      var alt = id.mode === 'name' && id.versions > 1;
+      var alt = id.mode === 'name' && id.versions > 1 && !id.agree;
       return '<section class="panel id-panel">' +
         '<div class="id-top"><canvas class="id-thumb" data-thumb></canvas><div>' +
         '<small class="muted">' + (cf >= 50 ? 'This card is' : cf >= 20 ? 'Best guess' : 'Closest card found (probably not yours)') + '</small><h3>' + esc(c0.name) + '</h3>' +
@@ -344,7 +364,7 @@
         '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.card(c0)) + '">View on Complete Cards ↗</a>' +
         '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.sell()) + '">Sell it ↗</a></div>' +
         (c0.price ? '<p class="muted small">Estimated value in this condition: <b>' + money(c0.price * C.factor) + '</b> (Mint ' + money(c0.price) + ')</p>' : '') +
-        (ms.length > 1 ? '<details class="alt"' + (alt ? ' open' : '') + '><summary>' + (alt ? 'Pick your version (' + ms.length + ')' : 'Not this card? Other matches (' + (ms.length - 1) + ')') + '</summary><div class="matches">' + list + '</div></details>' : '') +
+        (ms.length > 1 ? '<details class="alt"' + (alt ? ' open' : '') + '><summary>' + (alt ? 'Pick your version (' + ms.length + ')' : id.weak ? 'Not this card? Other matches (' + (ms.length - 1) + ')' : 'Other versions of this player (' + (ms.length - 1) + ')') + '</summary><div class="matches">' + list + '</div></details>' : '') +
         '</section>';
     }
 
