@@ -63,18 +63,54 @@
       if (id !== 'front' && !(state.front && state.front.quality.ok)) { note(id, 'fail', 'Take a good front photo first.'); return false; }
       return true;
     }
+    // Full-screen progress while a photo is checked, so it never looks stuck. Errors show with a retry.
+    var busyEl = null, watchdog = null;
+    var STAGES = ['Photo taken', 'Finding and straightening the card', 'Checking centring, corners, edges and surface', 'Working out which card it is'];
+    function showBusy(stage) {
+      if (!busyEl) {
+        busyEl = document.createElement('div'); busyEl.className = 'busy'; busyEl.setAttribute('role', 'status');
+        document.body.appendChild(busyEl);
+      }
+      busyEl.innerHTML = '<div class="busy-box"><img src="img/logo.png" alt="" class="busy-logo"><div class="busy-spin"></div><ol>' + STAGES.map(function (t, i) {
+        return '<li class="' + (i < stage ? 'done' : i === stage ? 'now' : '') + '">' + (i < stage ? '✓ ' : '') + esc(t) + '</li>';
+      }).join('') + '</ol></div>';
+    }
+    function hideBusy() { clearTimeout(watchdog); if (busyEl) { busyEl.remove(); busyEl = null; } }
+    function failBusy(id, title, detail) {
+      clearTimeout(watchdog);
+      if (!busyEl) showBusy(0);
+      busyEl.innerHTML = '<div class="busy-box"><img src="img/logo.png" alt="" class="busy-logo"><h3>' + esc(title) + '</h3>' +
+        (detail ? '<p class="small busy-detail">Details: ' + esc(detail) + '</p>' : '') +
+        '<div class="btnrow"><button class="btn primary" data-retry>Try again</button><button class="btn" data-up>Upload a photo</button><button class="btn" data-x>Close</button></div></div>';
+      busyEl.querySelector('[data-retry]').onclick = function () { hideBusy(); var b = root.querySelector('[data-cam="' + id + '"]'); if (b) b.click(); };
+      busyEl.querySelector('[data-up]').onclick = function () { hideBusy(); var i = root.querySelector('[data-file="' + id + '"]:not([data-app])'); if (i) i.click(); };
+      busyEl.querySelector('[data-x]').onclick = hideBusy;
+      note(id, 'fail', title);
+    }
     function process(id, data) {
       note(id, 'busy', 'Checking the photo…');
-      setTimeout(function () { // let the "checking" message paint first
+      showBusy(1);
+      watchdog = setTimeout(function () { failBusy(id, 'This is taking too long.', 'No result after 25 seconds.'); }, 25000);
+      var gen = (process.gen = (process.gen || 0) + 1), live = function () { return gen === process.gen && busyEl; };
+      setTimeout(function () { // a pause between stages lets the screen update
+        if (!live()) return;
+        var t0 = Date.now();
         try {
           state[id] = V.analyse(data, id, state.front);
           if (id === 'front') state.pick = 0;
-        } catch (e) { note(id, 'fail', 'Something went wrong reading that photo. Try another.'); return; }
-        renderStep(id); renderResult();
-        // show the answer straight away: which card it is and its grade (or the photo checks if it was rejected)
-        var target = state[id] && state[id].quality.ok ? root.querySelector('#scanResult') : stepEl(id);
-        if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 30);
+        } catch (e) { failBusy(id, 'Something went wrong reading that photo.', (e && e.message) || String(e)); return; }
+        showBusy(3);
+        setTimeout(function () {
+          if (!live()) return;
+          try { renderStep(id); renderResult(); }
+          catch (e) { failBusy(id, 'The photo was read, but showing the result failed.', (e && e.message) || String(e)); return; }
+          hideBusy();
+          // show the answer straight away: which card it is and its grade (or the photo checks if it was rejected)
+          var target = state[id] && state[id].quality.ok ? root.querySelector('#scanResult') : stepEl(id);
+          if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (window.console) console.log('scan ' + id + ' checked in ' + (Date.now() - t0) + ' ms');
+        }, 40);
+      }, 60);
     }
     root.querySelectorAll('[data-file]').forEach(function (inp) {
       inp.onchange = function () {
@@ -94,6 +130,7 @@
         window.Camera.open({
           title: { front: 'Front of the card', back: 'Back of the card', shine: 'Shine photo' }[id], shine: id === 'shine', tip: step.camTip,
           onCapture: function (data) { process(id, data); },
+          onError: function (e) { failBusy(id, 'The camera photo couldn\'t be saved.', (e && e.message) || String(e)); },
           onFallback: function (kind) {
             var inp = root.querySelector('[data-file="' + id + '"]' + (kind === 'camera-app' ? '[data-app]' : ':not([data-app])'));
             if (inp) inp.click();

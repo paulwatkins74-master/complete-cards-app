@@ -45,6 +45,7 @@
       if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
       el.remove(); document.documentElement.classList.remove('cam-open');
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', layoutGuide);
     }
     function onKey(e) { if (e.key === 'Escape') close(); }
     document.addEventListener('keydown', onKey);
@@ -84,7 +85,8 @@
         if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
       } catch (e) { /* not supported */ }
       video.srcObject = s;
-      video.onloadedmetadata = function () { video.play(); hint.textContent = opts.tip; tick(); };
+      video.onloadedmetadata = function () { video.play(); layoutGuide(); hint.textContent = opts.tip; tick(); };
+      video.onresize = layoutGuide;
     }).catch(function (err) {
       var name = err && err.name;
       blocked(inFrame() || name === 'NotAllowedError' || name === 'SecurityError'
@@ -93,11 +95,23 @@
         : name === 'NotFoundError' ? 'No camera was found on this device.' : 'The camera is busy or not available (' + (name || 'unknown error') + ').');
     });
 
-    // where the outline sits in the video's own pixels (the video fills the screen and is cropped)
+    // The whole video frame is shown (no cropping), and the outline is sized to the picture, not the screen,
+    // so wide or folding screens still give the card plenty of camera pixels.
+    function videoBox() {
+      var vw = video.videoWidth, vh = video.videoHeight, r = video.getBoundingClientRect();
+      var s = Math.min(r.width / vw, r.height / vh);
+      return { s: s, x: r.left + (r.width - vw * s) / 2, y: r.top + (r.height - vh * s) / 2, w: vw * s, h: vh * s };
+    }
+    function layoutGuide() {
+      if (!video.videoWidth) return;
+      var b = videoBox(), gh = Math.min(b.h * 0.8, b.w * 0.88 / CARD), gw = gh * CARD;
+      guide.style.cssText = 'left:' + (b.x + (b.w - gw) / 2) + 'px;top:' + (b.y + b.h * 0.47 - gh / 2) + 'px;width:' + gw + 'px;height:' + gh + 'px;transform:none';
+    }
+    window.addEventListener('resize', layoutGuide);
+    // where the outline sits in the video's own pixels
     function guideInVideo() {
-      var vw = video.videoWidth, vh = video.videoHeight, r = video.getBoundingClientRect(), g = guide.getBoundingClientRect();
-      var s = Math.max(r.width / vw, r.height / vh), ox = (r.width - vw * s) / 2, oy = (r.height - vh * s) / 2;
-      return { x: (g.left - r.left - ox) / s, y: (g.top - r.top - oy) / s, w: g.width / s, h: g.height / s };
+      var b = videoBox(), g = guide.getBoundingClientRect();
+      return { x: (g.left - b.x) / b.s, y: (g.top - b.y) / b.s, w: g.width / b.s, h: g.height / b.s };
     }
 
     function frame(maxSide, crop) {
@@ -187,29 +201,13 @@
       if (busy || closed || !video.videoWidth) return;
       busy = true; clearTimeout(timer);
       el.classList.add('cam-snap');
-      hint.textContent = 'Got it. Checking the photo…';
-      var done = function (data) { close(); opts.onCapture(data); };
-      var grab = function () { done(frame(3200).data); };
-      // a full-resolution still where the browser can (Android Chrome), else the video frame
-      if (root.ImageCapture && track) {
-        var ic, fired = false, t = setTimeout(function () { if (!fired) { fired = true; grab(); } }, 3000);
-        try { ic = new root.ImageCapture(track); } catch (e) { clearTimeout(t); grab(); return; }
-        ic.takePhoto().then(function (blob) {
-          if (fired) return; clearTimeout(t); fired = true;
-          var url = URL.createObjectURL(blob), im = new Image();
-          im.onload = function () {
-            var k = Math.min(1, 3200 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.round(im.naturalWidth * k), h = Math.round(im.naturalHeight * k);
-            var cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(im, 0, 0, w, h);
-            URL.revokeObjectURL(url);
-            // a still from a phone held upright can come back sideways; keep the video's orientation
-            var portraitVideo = video.videoHeight > video.videoWidth;
-            if ((h > w) !== portraitVideo) { grab(); return; }
-            done(cv.getContext('2d').getImageData(0, 0, w, h));
-          };
-          im.onerror = function () { grab(); };
-          im.src = url;
-        }).catch(function () { if (!fired) { fired = true; clearTimeout(t); grab(); } });
-      } else grab();
+      hint.textContent = 'Got it.';
+      // Use the same video frame the live checks just passed (consistent on every phone).
+      var data = null, err = null;
+      try { data = frame(2400).data; } catch (e) { err = e; }
+      close();
+      if (data) opts.onCapture(data);
+      else if (opts.onError) opts.onError(err);
     }
 
     return { close: close };

@@ -361,8 +361,8 @@ input:focus, select:focus { outline-color: var(--green-bright); }
 /* live camera */
 html.cam-open, html.cam-open body { overflow: hidden; }
 .cam { position: fixed; inset: 0; z-index: 90; background: #000; color: #fff; display: flex; flex-direction: column; }
-.cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.cam-guide { --gh: min(64vh, calc((100vw - 48px) * 88 / 63)); position: absolute; left: 50%; top: 44%; height: var(--gh); width: calc(var(--gh) * 63 / 88);
+.cam-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.cam-guide { --gh: min(64vh, calc((100vw - 48px) * 88 / 63)); position: fixed; left: 50%; top: 44%; height: var(--gh); width: calc(var(--gh) * 63 / 88);
   transform: translate(-50%, -50%); border-radius: 4.5% / 3.2%; box-shadow: 0 0 0 200vmax rgba(0, 10, 25, .55); outline: 2px dashed rgba(255,255,255,.55); outline-offset: -2px; transition: outline-color .2s; }
 .cam-guide i { position: absolute; width: 34px; height: 34px; border: 5px solid #fff; transition: border-color .2s; }
 .cam-guide .tl { left: -4px; top: -4px; border-right: 0; border-bottom: 0; border-top-left-radius: 14px; }
@@ -414,3 +414,18 @@ html.cam-open, html.cam-open body { overflow: hidden; }
   .ctable.stack td:nth-child(6) { grid-column: 3; }
   .table-wrap { overflow: visible; }
 }
+/* progress while a photo is checked */
+.busy { position: fixed; inset: 0; z-index: 95; display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: linear-gradient(rgba(0,22,53,.93), rgba(0,22,53,.93)), url(../img/watermark.png) center / 560px auto, var(--navy); color: #fff; }
+.busy-box { width: 100%; max-width: 360px; text-align: center; }
+.busy-logo { width: 130px; margin-bottom: 8px; }
+.busy-spin { width: 46px; height: 46px; margin: 6px auto 16px; border-radius: 50%; border: 5px solid rgba(255,255,255,.18); border-top-color: var(--green-light); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.busy ol { list-style: none; padding: 0; margin: 0; text-align: left; display: grid; gap: 8px; }
+.busy li { padding: 8px 12px; border-radius: 8px; background: rgba(255,255,255,.07); color: #9fb0cc; font-weight: 600; }
+.busy li.done { color: #c8f5c3; }
+.busy li.now { color: #fff; background: rgba(104,198,95,.2); }
+.busy h3 { font-family: var(--head); text-transform: uppercase; margin: 10px 0; }
+.busy-detail { color: #b7c4dc; word-break: break-word; }
+.busy .btnrow { justify-content: center; }
+.busy .btn:not(.primary) { background: transparent; color: #fff; border-color: rgba(255,255,255,.5); }
