@@ -47,7 +47,8 @@
     var state = { front: null, back: null, shine: null, pick: 0 };
 
     root.innerHTML =
-      '<div class="scan">' +
+      '<div class="scan"><div id="scanResult"></div>' +
+      '<h2 class="sec scan-photos-h" hidden>Your photos</h2>' +
       '<div class="scan-steps">' + STEPS.map(function (s, i) {
         return '<section class="panel scan-step" data-step="' + s.id + '">' +
           '<div class="scan-head"><span class="num">' + (i + 1) + '</span><h3>' + s.title + (s.need ? '' : ' <small class="muted">optional</small>') + '</h3><span class="chip" data-chip></span></div>' +
@@ -56,8 +57,7 @@
           '<label class="btn file"><input type="file" accept="image/*" data-file="' + s.id + '">Upload a photo</label>' +
           '<input type="file" accept="image/*" capture="environment" data-file="' + s.id + '" data-app hidden></div>' +
           '<div class="scan-out" data-out></div></section>';
-      }).join('') + '</div>' +
-      '<div id="scanResult"></div></div>';
+      }).join('') + '</div></div>';
 
     function ready(id) {
       if (id !== 'front' && !state.front) { note(id, 'fail', 'Take the front photo first.'); return false; }
@@ -97,7 +97,7 @@
         var t0 = Date.now();
         try {
           state[id] = V.analyse(data, id, state.front, info);
-          if (id === 'front') state.pick = 0;
+          if (id === 'front') { state.pick = 0; startOcr(); }
         } catch (e) { failBusy(id, 'Something went wrong reading that photo.', (e && e.message) || String(e)); return; }
         showBusy(3);
         setTimeout(function () {
@@ -127,6 +127,7 @@
       b.onclick = function () {
         var id = b.dataset.cam, step = STEPS.filter(function (s) { return s.id === id; })[0];
         if (!ready(id)) return;
+        if (window.OCR && id === 'front') window.OCR.warm();
         window.Camera.open({
           title: { front: 'Front of the card', back: 'Back of the card', shine: 'Shine photo' }[id], shine: id === 'shine', tip: step.camTip,
           onCapture: function (data, info) { process(id, data, info); },
@@ -154,10 +155,11 @@
       chip.className = 'chip ' + lvl;
       chip.textContent = 'Graded · ' + cf + '% sure';
       el.querySelector('[data-label]').textContent = 'Retake photo';
-      out.innerHTML = (cf >= 80 ? '' : '<p class="small"><b>Graded with lower confidence (' + cf + '%).</b> Fix the items marked ✕ or ! and retake it to raise it.</p>') +
+      var toFix = r.quality.checks.filter(function (k) { return k.status !== 'pass'; }).length;
+      out.innerHTML = '<details class="checks-box"><summary>Photo checks' + (toFix ? ' · ' + toFix + ' to improve' : ' · all good') + '</summary>' +
         '<ul class="checks">' + r.quality.checks.map(function (k) {
           return '<li class="' + k.status + '"><b>' + (k.status === 'pass' ? '✓' : k.status === 'warn' ? '!' : '✕') + '</b><span><strong>' + esc(k.label) + '.</strong> ' + esc(k.detail) + '</span></li>';
-        }).join('') + '</ul>';
+        }).join('') + '</ul></details>';
       if (r.rect) {
         var c = toCanvas(V.rectCardRegion(r.rect), 200);
         c.className = 'scan-thumb'; out.insertBefore(c, out.firstChild);
@@ -166,28 +168,32 @@
 
     function renderResult() {
       var box = root.querySelector('#scanResult'), F = state.front;
+      root.querySelector('.scan-photos-h').hidden = !F;
       if (!F) { box.innerHTML = ''; return; }
       var B = state.back || null, Sh = state.shine || null;
-      var conf = gradeConfidence(F, B, Sh);
       var all = G.evaluateAll(F, B, Sh), std = all[getStd()] ? getStd() : 'psa', g = all[std], C = S.COND[g.condition];
-      var matches = identify(F);
-      var chosen = matches[state.pick] && matches[state.pick].card;
+      var id = identification(F);
+      if (state.pick >= id.matches.length) state.pick = 0;
+      var chosen = id.matches[state.pick] && id.matches[state.pick].card;
+      var conf = gradeConfidence(F, B, Sh);
       var missing = [];
       if (!B) missing.push('the back');
       if (!Sh) missing.push('the surface (shine photo)');
       var others = Object.keys(all).filter(function (k) { return k !== std; }).map(function (k) { return all[k].name + ' ' + all[k].grade + ' ' + all[k].label; });
+      var shownTips = conf.tips.slice(0, 4);
 
-      box.innerHTML = identifyHtml(matches, chosen, g) +
+      box.innerHTML = identifyHtml(id, chosen, g) +
         '<section class="panel result">' +
         '<div class="std-pick" role="tablist" aria-label="Grading standard"><span class="muted small">Grade to:</span>' + G.list.map(function (x) {
-          return '<button role="tab" class="std' + (x.id === std ? ' on' : '') + '" aria-selected="' + (x.id === std) + '" data-std="' + x.id + '">' + esc(x.name) + ' rules</button>';
+          return '<button role="tab" class="std' + (x.id === std ? ' on' : '') + '" aria-selected="' + (x.id === std) + '" data-std="' + x.id + '">' + esc(x.name) + '</button>';
         }).join('') + '</div>' +
         '<div class="grade-row"><div class="grade-big"><span>' + g.grade + '</span><small>' + esc(g.label) + '<br>' + esc(g.full) + '</small></div>' +
-        '<div class="conf ' + confLevel(conf.pct) + '"><b>' + conf.pct + '%</b><small>sure</small></div>' +
-        '<div><p class="cond">Complete Cards condition: <b>' + esc(C.name) + '</b> ' + '★'.repeat(C.stars) + '</p>' +
-        '<p class="muted small">About ' + C.range + ' of the Mint price. ' + (missing.length ? 'Not checked yet: ' + missing.join(' and ') + '. Add ' + (missing.length > 1 ? 'those photos' : 'that photo') + ' for a complete grade.' : 'Front, back and surface all checked.') + '</p>' +
-        '<p class="muted small">On the other scales: ' + esc(others.join(' · ')) + '</p></div></div>' +
-        (conf.tips.length ? '<div class="conf-tips"><b>To raise the ' + conf.pct + '%:</b><ul>' + conf.tips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul></div>' : '') +
+        '<div class="conf ' + confLevel(conf.pct) + '"><b>' + conf.pct + '%</b><small>sure</small></div></div>' +
+        '<p class="cond">Complete Cards condition: <b>' + esc(C.name) + '</b> ' + '★'.repeat(C.stars) + '</p>' +
+        '<p class="muted small">About ' + C.range + ' of the Mint price. On the other scales: ' + esc(others.join(' · ')) + '.</p>' +
+        (shownTips.length ? '<div class="conf-tips"><b>To raise the ' + conf.pct + '%:</b><ul>' + shownTips.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ul></div>' : '') +
+        '</section>' +
+        '<details class="panel more-detail"><summary>Full breakdown: centring, corners, edges' + (Sh ? ' and surface' : '') + '</summary>' +
         '<div class="subgrades">' + g.areas.map(function (a) {
           return '<div><small>' + a.name + (g.subgrades ? ' subgrade' : '') + '</small><b>' + (a.grade == null ? '—' : a.grade) + '</b>' + (a.grade == null ? '<small class="muted">' + (a.key === 'centring' ? 'no border' : 'not checked') + '</small>' : '') + '</div>';
         }).join('') + '</div>' +
@@ -197,10 +203,13 @@
         '<ul class="why">' + g.areas.map(function (a) {
           return '<li><b>' + a.name + (a.grade != null ? ' (' + a.grade + ')' : '') + '.</b> ' + a.why.map(esc).join(' ') + '</li>';
         }).join('') + '</ul>' +
-        '</section>' +
+        (missing.length ? '<p class="muted small">Not checked yet: ' + missing.join(' and ') + '. Add ' + (missing.length > 1 ? 'those photos' : 'that photo') + ' below for a complete grade.</p>' : '') +
         detailHtml(F, B, Sh) +
-        '<p class="muted small">An automatic estimate from your photos, measured in millimetres on the straightened card. It follows the published grading rules of each company but isn\'t a grade from PSA, Beckett, CGC or any grading company.</p>';
+        '<p class="muted small">An automatic estimate from your photos, measured in millimetres on the straightened card. It follows the published grading rules of each company but isn\'t a grade from PSA, Beckett, CGC or any grading company.</p>' +
+        '</details>';
 
+      var th = box.querySelector('[data-thumb]');
+      if (th) { var tc = toCanvas(V.rectCardRegion(F.rect), 160); th.width = tc.width; th.height = tc.height; th.getContext('2d').drawImage(tc, 0, 0); }
       drawCard(box.querySelector('[data-canvas="front"]'), F);
       drawCorners(box.querySelector('[data-corners="front"]'), F);
       if (B) { drawCard(box.querySelector('[data-canvas="back"]'), B); drawCorners(box.querySelector('[data-corners="back"]'), B); }
@@ -216,18 +225,80 @@
       };
     }
     function fmt(v) { return v == null ? 'not checked' : v; }
+    // Read the printed name when the picture match is weak (or the card has no picture on the website).
+    function startOcr() {
+      state.ocr = null;
+      var F = state.front, O = window.OCR;
+      if (!O || !O.available() || !F || !F.rect) return;
+      var fp = identify(F);
+      if (fp[0] && matchConf(fp[0], F) >= 75) return;
+      state.ocr = { status: 'running' };
+      O.readName(F.rect, S.cardList()).then(function (res) {
+        if (state.front !== F) return;
+        state.ocr = { status: 'done', names: res.names, text: res.text }; state.pick = 0;
+        renderResult();
+      }).catch(function (e) {
+        if (state.front !== F) return;
+        state.ocr = { status: 'failed', error: (e && e.message) || String(e) };
+        renderResult();
+      });
+    }
+    function bestDistance(F, c) {
+      if (!c.sig || !F.sigs) return null;
+      var b = 1; F.sigs.forEach(function (sg) { b = Math.min(b, V.sigDistance(sg, c.sig)); });
+      return b;
+    }
+    // Which card: by the name read off the card when there is one, otherwise by the picture.
+    function identification(F) {
+      var o = state.ocr;
+      if (o && o.status === 'done' && o.names && o.names.length) {
+        var top = o.names[0], ms = top.cards.map(function (c) { return { card: c, distance: bestDistance(F, c) }; });
+        ms.sort(function (a, b) { // closest picture first; cards with no picture after, priced ones first
+          return (a.distance == null ? 1 : a.distance) - (b.distance == null ? 1 : b.distance) || (b.card.price || 0) - (a.card.price || 0);
+        });
+        var pc = Math.round(95 * Math.min(1, top.score));
+        ms.forEach(function (m) { m.conf = pc; });
+        return { mode: 'name', matches: ms.slice(0, 12), conf: pc, name: top.name, versions: ms.length };
+      }
+      var fp = identify(F);
+      fp.forEach(function (m) { m.conf = matchConf(m, F); });
+      return { mode: 'picture', matches: fp, conf: fp[0] ? fp[0].conf : 0 };
+    }
     function confLevel(p) { return p >= 80 ? 'ok' : p >= 55 ? 'warn' : 'fail'; }
     // Overall confidence: the front photo counts most; missing or weak back and shine photos lower it.
     function gradeConfidence(F, B, Sh) {
       var p = F.quality.penalty || 0, tips = [];
       p += B ? Math.round((B.quality.penalty || 0) * 0.35) : 6;
       p += Sh ? Math.round((Sh.quality.penalty || 0) * 0.35) : 10;
-      [[F, 'Front'], [B, 'Back'], [Sh, 'Shine photo']].forEach(function (x) {
+      var TIP = {
+        found: 'Lay the card on a plain background that contrasts with it: white for dark cards, black for light ones.',
+        contrast: 'Lay the card on a plain background that contrasts with it: white for dark cards, black for light ones.',
+        outline: 'Lay the card on a plain background that contrasts with it: white for dark cards, black for light ones.',
+        framing: 'Leave a small gap around the card so all four edges are in the photo.',
+        resolution: 'Move closer so the card fills the outline.',
+        angle: 'Hold the phone flat, straight above the card.',
+        focus: 'Hold still so the photo is sharp.',
+        glare: 'Avoid direct light on the card, and take it out of its sleeve.',
+        light: 'Use brighter, even light.',
+        shine: 'In the shine photo, tilt the card until most of it reflects the light.'
+      };
+      [[F, ''], [B, 'Back photo: '], [Sh, '']].forEach(function (x) {
         if (!x[0]) return;
         x[0].quality.checks.forEach(function (k) {
-          if (k.status !== 'pass' && k.id !== 'size') tips.push(x[1] + ': ' + k.detail);
+          if (k.status === 'pass' || !TIP[k.id]) return;
+          var t = (k.id === 'shine' ? '' : x[1]) + TIP[k.id];
+          if (tips.indexOf(t) < 0 && tips.indexOf(TIP[k.id]) < 0) tips.push(t);
         });
       });
+      // a clean card with heavy wear in just one or two spots usually means the background was read as card damage
+      var spots = F.corners.concat(F.edges).filter(function (x) { return !x.unmeasured; });
+      var lv = spots.map(function (x) { return x.key ? G.cornerLevel(x) : G.edgeLevel(x); });
+      var severe = spots.filter(function (x, i) { return lv[i] >= 4; }), clean = lv.filter(function (v) { return v === 0; }).length;
+      if (severe.length && severe.length <= 2 && clean >= spots.length - severe.length - 1) {
+        p += 15;
+        tips.unshift('Heavy wear was found only at the ' + severe.map(function (x) { return x.name.toLowerCase() + (x.key ? ' corner' : ' edge'); }).join(' and ') +
+          '. If the card isn\'t damaged there, retake the photo on a background that contrasts with the card.');
+      }
       if (!B) tips.push('Add a photo of the back.');
       if (!Sh) tips.push('Add the shine photo so the surface is checked.');
       return { pct: Math.max(5, Math.min(99, 100 - p)), tips: tips };
@@ -244,26 +315,36 @@
       var base = (1 - m.distance / 0.3) * 100, q = front && front.quality.confidence != null ? front.quality.confidence : 100;
       return Math.max(1, Math.min(99, Math.round(base * (0.7 + 0.3 * q / 100))));
     }
-    function identifyHtml(matches, chosen, g) {
-      if (!matches.length) return '<section class="panel"><h3>Which card is it?</h3><p class="muted">This catalogue has no card fingerprints yet, so the card can\'t be identified automatically. Search for it above and add it with the condition shown.</p></section>';
-      var best = matches[0], close = best.distance < 0.15, bestConf = matchConf(best, F());
-      var strong = best.distance < 0.11 && (!matches[1] || matches[1].distance - best.distance > 0.04);
-      var same = close && matches.filter(function (m) { return m.distance - best.distance < 0.02; }).length > 1;
-      var C = S.COND[g.condition];
-      return '<section class="panel"><h3>Which card is it?</h3>' +
-        '<p class="best-match">Best match: <b>' + esc(best.card.name) + '</b> <span class="conf-pill ' + confLevel(bestConf) + '">' + bestConf + '% sure</span></p>' +
-        '<p class="muted small">' + (strong ? 'Identified from the Complete Cards catalogue.' : same ? 'Several versions of this card look alike (for example parallels). Pick the one you have.' : 'If that isn\'t your card, tap the right one below or search for it above.') + '</p>' +
-        '<div class="matches">' + matches.map(function (m, i) {
-          var c = m.card, s = S.sets()[c.setKey] || {}, src = S.img(c.sport, c.front);
-          var conf = matchConf(m, F());
-          return '<button class="match' + (m.card === chosen ? ' on' : '') + '" data-pick="' + i + '">' +
-            (src ? '<img src="' + esc(src) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">' : '<span class="noimg">No image</span>') +
-            '<span><b>' + esc(c.name) + '</b><small>' + esc(s.name) + ' · #' + esc(c.no) + '</small><small>' + (c.price ? money(c.price) + ' Mint' : 'No price') + ' · ' + conf + '% match</small></span></button>';
-        }).join('') + '</div>' +
-        (chosen ? '<div class="btnrow"><button class="btn primary" id="scanAdd">Add ' + esc(chosen.name) + ' as ' + esc(C.name) + '</button>' +
-          '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.card(chosen)) + '">View on Complete Cards ↗</a>' +
-          '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.sell()) + '">Sell it to Complete Cards ↗</a></div>' +
-          (chosen.price ? '<p class="muted small">Estimated value in this condition: <b>' + money(chosen.price * C.factor) + '</b></p>' : '') : '') +
+    function identifyHtml(id, chosen, g) {
+      var C = S.COND[g.condition], o = state.ocr, ms = id.matches;
+      var reading = o && o.status === 'running' ? '<p class="small ocr-note"><span class="dot-spin"></span> Reading the name on the card…</p>' : '';
+      if (!ms.length) {
+        return '<section class="panel id-panel"><div class="id-top"><canvas class="id-thumb" data-thumb></canvas><div><small class="muted">Which card?</small>' +
+          '<h3>Not recognised yet</h3><p class="muted small">' + (o && o.status === 'running' ? 'Reading the name on the card…' : 'Search for it above, then add it with the condition shown below.') + '</p></div></div>' + reading + '</section>';
+      }
+      var c0 = chosen || ms[0].card, s0 = S.sets()[c0.setKey] || {}, cf = (ms[state.pick] || ms[0]).conf;
+      var lead = id.mode === 'name'
+        ? 'Name read from the card' + (id.versions > 1 ? '. ' + id.versions + ' versions of this player are in the catalogue: tap yours below.' : '.')
+        : cf >= 75 ? 'Matched to the picture on Complete Cards.' : 'Best guess from the picture. Not right? Tap the right card below or search above.';
+      var list = ms.map(function (m, i) {
+        var c = m.card, s = S.sets()[c.setKey] || {}, src = S.img(c.sport, c.front);
+        return '<button class="match' + (m.card === chosen ? ' on' : '') + '" data-pick="' + i + '">' +
+          (src ? '<img src="' + esc(src) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">' : '<span class="noimg">No picture</span>') +
+          '<span><b>' + esc(c.name) + '</b><small>' + esc(s.name) + ' · #' + esc(c.no) + '</small><small>' + (c.price ? money(c.price) + ' Mint' : 'No price') +
+          (id.mode === 'picture' ? ' · ' + m.conf + '% match' : '') + '</small></span></button>';
+      }).join('');
+      var alt = id.mode === 'name' && id.versions > 1;
+      return '<section class="panel id-panel">' +
+        '<div class="id-top"><canvas class="id-thumb" data-thumb></canvas><div>' +
+        '<small class="muted">' + (cf >= 50 ? 'This card is' : cf >= 20 ? 'Best guess' : 'Closest card found (probably not yours)') + '</small><h3>' + esc(c0.name) + '</h3>' +
+        '<p class="muted small">' + esc(s0.name || '') + ' · #' + esc(c0.no) + '</p>' +
+        '<span class="conf-pill ' + confLevel(cf) + '">' + cf + '% sure</span>' +
+        '<p class="small muted id-lead">' + esc(lead) + '</p></div></div>' + reading +
+        '<div class="btnrow"><button class="btn primary" id="scanAdd">Add as ' + esc(C.name) + '</button>' +
+        '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.card(c0)) + '">View on Complete Cards ↗</a>' +
+        '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.sell()) + '">Sell it ↗</a></div>' +
+        (c0.price ? '<p class="muted small">Estimated value in this condition: <b>' + money(c0.price * C.factor) + '</b> (Mint ' + money(c0.price) + ')</p>' : '') +
+        (ms.length > 1 ? '<details class="alt"' + (alt ? ' open' : '') + '><summary>' + (alt ? 'Pick your version (' + ms.length + ')' : 'Not this card? Other matches (' + (ms.length - 1) + ')') + '</summary><div class="matches">' + list + '</div></details>' : '') +
         '</section>';
     }
 

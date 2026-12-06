@@ -358,7 +358,7 @@
   }
 
   function grade() {
-    return '<h1>Scan &amp; grade</h1><p class="muted">Take a photo of the card. The app finds the card, checks the photo is sharp enough, then measures the centring and checks the corners, edges and surface itself. It also works out which card it is, so you can add it with its condition or sell it to Complete Cards.</p><div id="graderMount"></div>';
+    return '<h1>Scan &amp; grade</h1><p class="muted">Photograph the card and the app works out which card it is and grades it.</p><div id="graderMount"></div>';
   }
 
   var sellPick = {};

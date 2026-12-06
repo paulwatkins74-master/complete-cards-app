@@ -370,7 +370,7 @@
   // How sure the grade from this photo is (5-99%). Problems lower it; nothing blocks grading.
   var PENALTY = {
     found: { fail: 35 }, framing: { fail: 20 }, resolution: { fail: 25, warn: 10 }, angle: { fail: 20, warn: 8 },
-    size: { warn: 5 }, focus: { fail: 30, warn: 12 }, glare: { fail: 20, warn: 8 }, light: { fail: 20, warn: 8 }, shine: { fail: 25, warn: 10 }
+    size: { warn: 5 }, outline: { warn: 8 }, contrast: { warn: 10, fail: 22 }, focus: { fail: 30, warn: 12 }, glare: { fail: 20, warn: 8 }, light: { fail: 20, warn: 8 }, shine: { fail: 25, warn: 10 }
   };
   function finish(qy) {
     var p = 0;
@@ -393,6 +393,63 @@
       sign = Math.sign(cross) || sign;
     }
     return convex && skew < (shine ? 0.45 : 0.25) && Math.abs(aspect - std) / std < (shine ? 0.35 : 0.2);
+  }
+  // How clearly each side of the outline separates card from background (median colour contrast across it).
+  function sideStrengths(full, q) {
+    var d = full.data, W = full.width, H = full.height;
+    var cx = (q[0][0] + q[1][0] + q[2][0] + q[3][0]) / 4, cy = (q[0][1] + q[1][1] + q[2][1] + q[3][1]) / 4;
+    var short = Math.min(dist(q[0], q[1]), dist(q[0], q[3])), off = Math.max(3, short * 0.015);
+    function at(x, y) {
+      var xi = Math.max(1, Math.min(W - 2, Math.round(x))), yi = Math.max(1, Math.min(H - 2, Math.round(y))), r = 0, g = 0, b = 0;
+      for (var j = -1; j <= 1; j++) for (var i = -1; i <= 1; i++) { var k = ((yi + j) * W + xi + i) * 4; r += d[k]; g += d[k + 1]; b += d[k + 2]; }
+      return [r / 9, g / 9, b / 9];
+    }
+    return [[0, 1], [1, 2], [3, 2], [0, 3]].map(function (e) { // top, right, bottom, left
+      var a = q[e[0]], b = q[e[1]], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+      var mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      if ((cx - mx) * nx + (cy - my) * ny < 0) { nx = -nx; ny = -ny; } // n points into the card
+      var vals = [];
+      for (var i = 0; i <= 30; i++) {
+        var t = 0.1 + 0.8 * i / 30, x = a[0] + dx * t, y = a[1] + dy * t;
+        var inside = at(x + nx * off, y + ny * off), outside = at(x - nx * off, y - ny * off);
+        vals.push(cdist(inside, outside));
+      }
+      vals.sort(function (p, q2) { return p - q2; });
+      return { median: vals[15], low: vals[6] }; // low: 20th percentile, catches a side that's only partly on the edge
+    });
+  }
+  // Where the card matches the background (a dark card on a dark mat), one side of the outline can land inside
+  // the card. Rebuild that side from the other three and the card's known 63 x 88 mm shape.
+  function repairQuad(full, q) {
+    var st = sideStrengths(full, q), score = st.map(function (x) { return x.low; });
+    var worst = 0; for (var i = 1; i < 4; i++) if (score[i] < score[worst]) worst = i;
+    var others = score.filter(function (v, i) { return i !== worst; }).sort(function (a, b) { return a - b; });
+    var top = dist(q[0], q[1]), bottom = dist(q[3], q[2]), left = dist(q[0], q[3]), right = dist(q[1], q[2]);
+    var skew = Math.max(Math.abs(top - bottom) / Math.max(top, bottom), Math.abs(left - right) / Math.max(left, right));
+    var w = (top + bottom) / 2, h = (left + right) / 2, std = CARD_W_MM / CARD_H_MM;
+    var aspectErr = Math.abs(Math.min(w, h) / Math.max(w, h) - std) / std;
+    // only when that side has almost no edge along part of it (card and background the same colour there)
+    if (!(score[worst] < Math.max(12, others[1] * 0.15) && (skew > 0.035 || aspectErr > 0.03))) return null;
+    var tbShort = (top + bottom) < (left + right), R = 1 / std;
+    function along(from, to, len) { var L = dist(from, to) || 1; return [from[0] + (to[0] - from[0]) / L * len, from[1] + (to[1] - from[1]) / L * len]; }
+    var n = q.map(function (p) { return p.slice(); });
+    // a0-a1 is the good opposite side; run along the two neighbouring sides (towards b0, b1) until the shape is 63 x 88,
+    // allowing for perspective (the far side looks narrower or wider than the near one)
+    function rebuild(i0, i1, j0, j1) {
+      var a0 = q[i0], a1 = q[i1], base = dist(a0, a1), cur = Math.max(dist(a0, q[j0]), dist(a1, q[j1]));
+      // portrait or landscape: the lost side lies further out than what was found, so take the shorter shape that still covers it
+      var opts2 = [R, 1 / R].sort(function (x, y) { return x - y; });
+      var ratio = base * opts2[0] >= cur * 0.97 ? opts2[0] : opts2[1], L = base * ratio;
+      for (var it = 0; it < 6; it++) { var w2 = dist(along(a0, q[j0], L), along(a1, q[j1], L)); L = ratio * (base + w2) / 2; }
+      n[j0] = along(a0, q[j0], L); n[j1] = along(a1, q[j1], L);
+    }
+    if (worst === 2) rebuild(0, 1, 3, 2);
+    else if (worst === 0) rebuild(3, 2, 0, 1);
+    else if (worst === 1) rebuild(0, 3, 1, 2);
+    else rebuild(1, 2, 0, 3);
+    var inImg = n.every(function (p) { return p[0] >= 0 && p[1] >= 0 && p[0] < full.width && p[1] < full.height; });
+    if (root.__dbgRepair) root.__dbgRepair = { st: st, st2: sideStrengths(full, n), worst: worst, skew: skew, aspectErr: aspectErr };
+    return inImg ? { quad: n, side: ['top', 'right', 'bottom', 'left'][worst] } : null;
   }
   // When the card's outline can't be found, assume it sits in the camera outline (or the middle of the photo).
   function guessQuad(full) {
@@ -520,7 +577,7 @@
     for (var i = 0; i < t.length; i++) if (mm2 < t[i]) return 10 - i;
     return 1;
   }
-  function inspectCorners(rect, centring) {
+  function inspectCorners(rect, centring, offs) {
     var W = rect.W, s = Math.round(W * 0.1), band = Math.max(1, Math.round(W * 0.004)), ppm2 = rect.pxPerMm * rect.pxPerMm;
     var names = { tl: 'Top left', tr: 'Top right', bl: 'Bottom left', br: 'Bottom right' };
     var keys = ['tl', 'tr', 'bl', 'br'];
@@ -531,6 +588,10 @@
     function nearBoundary(u, v, r) {
       if (u < r && v < r) { var dx = r - u - 0.5, dy = r - v - 0.5; return Math.abs(Math.sqrt(dx * dx + dy * dy) - r) <= band; }
       return u < band || v < band;
+    }
+    function shifted(k) { // follow where the edges actually are near this corner
+      var base = cornerAccess(rect, k), o = (offs && offs[k]) || [0, 0], dx = Math.round(o[0]), dy = Math.round(o[1]);
+      return function (u, v) { return base(u + dx, v + dy); };
     }
     function mismatch(acc, r) {
       var missing = 0, extra = 0;
@@ -544,7 +605,7 @@
     // the card's own corner rounding: best fit per corner, median across corners
     var radii = [], step = Math.max(1, Math.round(W * 0.005));
     keys.forEach(function (k) {
-      var acc = cornerAccess(rect, k), best = 0, bestErr = 1e9;
+      var acc = shifted(k), best = 0, bestErr = 1e9;
       for (var r = 0; r <= Math.round(W * 0.08); r += step) {
         var mm = mismatch(acc, r), e = mm.missing + mm.extra;
         if (e < bestErr) { bestErr = e; best = r; }
@@ -554,26 +615,67 @@
     var R = median(radii);
     var borderWhite = borderIsWhite(centring);
     return keys.map(function (k) {
-      var acc = cornerAccess(rect, k), mm = mismatch(acc, R);
+      var acc = shifted(k), mm = mismatch(acc, R);
       var whiten = 0, depth = Math.max(2, Math.round(W * 0.02)), cells = [];
+      var ref = Math.round(W * 0.05), rpx = acc(ref, ref) * 4, dd = rect.img.data, lv = 0, ln = 0;
+      for (var rv = Math.round(W * 0.03); rv < ref; rv += 2) { // print just inside the corner along both edges
+        [acc(rv, Math.round(W * 0.035)), acc(Math.round(W * 0.035), rv)].forEach(function (pp) {
+          ln++; if (luma(dd[pp * 4], dd[pp * 4 + 1], dd[pp * 4 + 2]) > 170 && sat(dd[pp * 4], dd[pp * 4 + 1], dd[pp * 4 + 2]) < 0.25) lv++;
+        });
+      }
+      var lightCorner = ln && lv / ln > 0.3;
       for (var v = 0; v < s; v++) for (var u = 0; u < s; u++) {
         var p = acc(u, v), ideal = idealCard(u, v, R), actual = rect.mask[p] === 1;
         if (!nearBoundary(u, v, R) && ideal !== actual) cells.push([u, v, ideal ? 'missing' : 'extra']);
         var edgeDist = (u < R && v < R) ? R - Math.sqrt((R - u - 0.5) * (R - u - 0.5) + (R - v - 0.5) * (R - v - 0.5)) : Math.min(u, v);
-        if (!borderWhite && actual && ideal && edgeDist < depth) {
+        if (!borderWhite && !lightCorner && actual && ideal && edgeDist < depth) {
           var d = rect.img.data;
           if (isWhitish(d[p * 4], d[p * 4 + 1], d[p * 4 + 2])) { whiten++; cells.push([u, v, 'white']); }
         }
       }
       var shapeMm2 = (mm.missing + mm.extra) / ppm2, whiteMm2 = whiten / ppm2;
       var score = Math.min(damageScore(shapeMm2, 1), damageScore(whiteMm2, 1.5));
-      return { key: k, name: names[k], score: score, shapeMm2: shapeMm2, whiteMm2: whiteMm2, size: s, cells: cells, radiusMm: R / rect.pxPerMm };
+      // background colour reaching more than 3 mm in from both edges is dark print, not a damaged corner
+      var deepPx = Math.round(rect.pxPerMm * 3), deepMiss = 0, deepN = 0;
+      for (v = 0; v < s; v++) for (u = 0; u < s; u++) {
+        if (u < deepPx || v < deepPx) continue;
+        deepN++; if (rect.mask[acc(u, v)] !== 1) deepMiss++;
+      }
+      var artTouches = deepN && deepMiss / deepN > 0.01;
+      return { key: k, artTouches: artTouches, name: names[k], score: score, shapeMm2: shapeMm2, whiteMm2: whiteMm2, size: s, cells: cells, radiusMm: R / rect.pxPerMm };
     });
   }
   function borderIsWhite(centring) {
     var cs = centring.borderColors || {}, white = 0, n = 0;
     Object.keys(cs).forEach(function (k) { n++; if (isWhitish(cs[k][0], cs[k][1], cs[k][2])) white++; });
     return n && white >= n / 2;
+  }
+  // straight line through edge depths, ignoring chips: least squares on the values nearest a running median, trimmed twice
+  function baseline(v, t0) {
+    var n = v.length, idx = [], i;
+    for (i = 0; i < n; i++) idx.push(i);
+    var A = 0, B = median(v);
+    for (var it = 0; it < 3; it++) {
+      var res = idx.map(function (j) { return Math.abs(v[j] - (A * j + B)); }), cut = Math.max(1, median(res) * 2.5);
+      var sx = 0, sy = 0, sxx = 0, sxy = 0, c = 0;
+      for (i = 0; i < n; i++) if (res[i] <= cut) { sx += i; sy += v[i]; sxx += i * i; sxy += i * v[i]; c++; }
+      if (c < 10) break;
+      var den = c * sxx - sx * sx; if (!den) break;
+      A = (c * sxy - sx * sy) / den; B = (sy - A * sx) / c;
+    }
+    return { at: function (t) { return A * (t - t0) + B; } };
+  }
+  function baselineXY(ts, v, t0) { // like baseline() but for samples at positions ts (offsets from t0)
+    var A = 0, B = median(v), n = v.length, i;
+    for (var it = 0; it < 3; it++) {
+      var res = v.map(function (y, j) { return Math.abs(y - (A * ts[j] + B)); }), cut = Math.max(1, median(res) * 2.5);
+      var sx = 0, sy = 0, sxx = 0, sxy = 0, c = 0;
+      for (i = 0; i < n; i++) if (res[i] <= cut) { sx += ts[i]; sy += v[i]; sxx += ts[i] * ts[i]; sxy += ts[i] * v[i]; c++; }
+      if (c < 10) break;
+      var den = c * sxx - sx * sx; if (!den) break;
+      A = (c * sxy - sx * sy) / den; B = (sy - A * sx) / c;
+    }
+    return { at: function (t) { return A * (t - t0) + B; } };
   }
   function inspectEdges(rect, centring) {
     var W = rect.W, H = rect.H, m = rect.m, IW = rect.img.width, ppm2 = rect.pxPerMm * rect.pxPerMm;
@@ -582,17 +684,37 @@
     var sides = { top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right' };
     return Object.keys(sides).map(function (side) {
       var len = side === 'top' || side === 'bottom' ? W : H, a = Math.round(len * 0.1), z = Math.round(len * 0.9);
-      var chipArea = 0, whiten = 0, marks = [];
+      var chipArea = 0, whiten = 0, marks = [], depths = [], kmax = Math.round(W * 0.05);
       for (var t = a; t < z; t++) {
-        var depth = 0;
-        for (var k = -Math.round(m / 2); k < Math.round(W * 0.05); k++) {
+        var depth = kmax;
+        for (var k = -Math.round(m / 2); k < kmax; k++) {
           var x, y;
           if (side === 'left') { x = m + k; y = m + t; } else if (side === 'right') { x = m + W - 1 - k; y = m + t; }
           else if (side === 'top') { x = m + t; y = m + k; } else { x = m + t; y = m + H - 1 - k; }
           if (rect.mask[y * IW + x]) { depth = k; break; }
         }
-        if (depth > band) { chipArea += depth - band; marks.push([t, depth, 'chip']); }
-        if (!borderWhite) {
+        depths.push(depth);
+      }
+      // Background-coloured area reaching 3 mm or more into the card isn't a chip: it's dark print running into a
+      // dark background. Those stretches (and a little either side) can't be checked.
+      var deep = Math.round(rect.pxPerMm * 3), grow = Math.round(len * 0.015), unknown = new Uint8Array(depths.length), nUnknown = 0;
+      depths.forEach(function (dv, i) { if (dv >= Math.min(kmax, deep)) for (var j = Math.max(0, i - grow); j <= Math.min(depths.length - 1, i + grow); j++) unknown[j] = 1; });
+      for (var ui = 0; ui < unknown.length; ui++) nUnknown += unknown[ui];
+      var known = [], knownT = [];
+      depths.forEach(function (dv, i) { if (!unknown[i]) { known.push(dv); knownT.push(i); } });
+      // the card's real edge as a straight line (the outline can be a pixel or two off, or slightly angled);
+      // chips are what dips in from that line
+      var base = known.length >= 20 ? baselineXY(knownT, known, a) : { at: function () { return 0; } }, lim = Math.round(m / 2);
+      for (t = a; t < z; t++) {
+        depth = depths[t - a];
+        if (unknown[t - a]) continue;
+        var rel = depth - Math.max(-2, Math.min(lim, base.at(t)));
+        if (rel > band) { chipArea += rel - band; marks.push([t, depth, 'chip']); }
+        var refD = Math.round(W * 0.04), rx, ry;
+        if (side === 'left') { rx = m + refD; ry = m + t; } else if (side === 'right') { rx = m + W - 1 - refD; ry = m + t; }
+        else if (side === 'top') { rx = m + t; ry = m + refD; } else { rx = m + t; ry = m + H - 1 - refD; }
+        var rp = (ry * IW + rx) * 4, lightPrint = luma(d[rp], d[rp + 1], d[rp + 2]) > 170 && sat(d[rp], d[rp + 1], d[rp + 2]) < 0.25;
+        if (!borderWhite && !lightPrint) {
           for (var s2 = Math.max(0, depth); s2 < strip; s2++) {
             var xx, yy;
             if (side === 'left') { xx = m + s2; yy = m + t; } else if (side === 'right') { xx = m + W - 1 - s2; yy = m + t; }
@@ -604,7 +726,9 @@
       }
       var chipMm2 = chipArea / ppm2, whiteMm2 = whiten / ppm2;
       var score = Math.min(damageScore(chipMm2, 2), damageScore(whiteMm2, 3));
-      return { side: side, name: sides[side], score: score, chipMm2: chipMm2, whiteMm2: whiteMm2, marks: marks.slice(0, 4000), length: len };
+      return { side: side, name: sides[side], score: score, chipMm2: chipMm2, whiteMm2: whiteMm2, marks: marks.slice(0, 4000), length: len,
+        unknownFrac: nUnknown / Math.max(1, depths.length),
+        offset0: Math.max(-2, Math.min(lim, base.at(0))), offset1: Math.max(-2, Math.min(lim, base.at(len - 1))) };
     });
   }
 
@@ -738,6 +862,37 @@
     return scored.slice(0, limit || 6).map(function (s) { return { card: s[1], distance: s[0] }; });
   }
 
+  // Wear is found where background shows inside the card's outline. Where the card's own colour near a corner or
+  // edge is the same as the background (a dark card on a dark mat), wear can't be told apart, so it isn't counted.
+  function markUnmeasured(rect, corners, edges, forced) {
+    var W = rect.W, H = rect.H, m = rect.m, IW = rect.img.width, d = rect.img.data, bg = rect.bg;
+    var lim = Math.max(35, (rect.threshold > 0 ? rect.threshold : 0) * 1.3);
+    var a = Math.round(W * 0.03), b = Math.round(W * 0.07);
+    function contrast(x0, y0, x1, y1) {
+      var v = [];
+      for (var y = y0; y < y1; y += 2) for (var x = x0; x < x1; x += 2) {
+        var k = ((m + y) * IW + m + x) * 4; v.push(cdist([d[k], d[k + 1], d[k + 2]], bg));
+      }
+      v.sort(function (p, q) { return p - q; });
+      return v.length ? v[Math.floor(v.length * 0.3)] : 0; // most of the area must stand out from the background
+    }
+    function clear(o) { o.unmeasured = true; o.score = 10; o.shapeMm2 = 0; o.chipMm2 = 0; o.whiteMm2 = 0; if (o.cells) o.cells = []; if (o.marks) o.marks = []; }
+    corners.forEach(function (c) {
+      var x0 = c.key === 'tl' || c.key === 'bl' ? a : W - b, y0 = c.key === 'tl' || c.key === 'tr' ? a : H - b;
+      c.contrast = contrast(x0, y0, x0 + (b - a), y0 + (b - a));
+      if (forced || c.contrast < lim || c.artTouches) clear(c);
+    });
+    edges.forEach(function (e) {
+      var c;
+      if (e.side === 'top') c = contrast(Math.round(W * 0.1), a, Math.round(W * 0.9), b);
+      else if (e.side === 'bottom') c = contrast(Math.round(W * 0.1), H - b, Math.round(W * 0.9), H - a);
+      else if (e.side === 'left') c = contrast(a, Math.round(H * 0.1), b, Math.round(H * 0.9));
+      else c = contrast(W - b, Math.round(H * 0.1), W - a, Math.round(H * 0.9));
+      e.contrast = c;
+      if (forced || c < lim || e.unknownFrac > 0.5) clear(e);
+    });
+  }
+
   // ---------- grade ----------
   function overall(sub) {
     var vals = Object.keys(sub).map(function (k) { return sub[k]; }).filter(function (v) { return v != null; });
@@ -751,6 +906,10 @@
   function analyse(full, side, frontResult, opts) {
     opts = opts || {};
     var found = findCard(full);
+    if (found.quad && side !== 'shine') {
+      var fix = repairQuad(full, found.quad);
+      if (fix && plausible(fix.quad, false)) { found.originalQuad = found.quad; found.quad = fix.quad; found.repaired = fix.side; }
+    }
     if (found.quad && !plausible(found.quad, side === 'shine')) { found.rejectedQuad = found.quad; found.quad = null; }
     if (!found.quad) {
       var gq = opts.quad && opts.quad.length === 4 ? opts.quad : guessQuad(full);
@@ -781,9 +940,26 @@
     }
     out.centring = measureCentring(rect);
     out.centring.score = out.centring.borderless ? null : centringScore(out.centring.worst, side);
-    out.corners = inspectCorners(rect, out.centring);
     out.edges = inspectEdges(rect, out.centring);
+    var E = {}; out.edges.forEach(function (e) { E[e.side] = e; });
+    out.corners = inspectCorners(rect, out.centring, {
+      tl: [E.left.offset0, E.top.offset0], tr: [E.right.offset0, E.top.offset1],
+      bl: [E.left.offset1, E.bottom.offset0], br: [E.right.offset1, E.bottom.offset1]
+    });
+    markUnmeasured(rect, out.corners, out.edges, found.forced);
     out.sigs = scanSignatures(rect);
+    if (found.repaired) {
+      quality.checks.push({ id: 'outline', label: 'Card edges', status: 'warn',
+        detail: 'The ' + found.repaired + ' edge of the card blended into the background, so its position was worked out from the card\'s shape.' });
+      finish(quality);
+    }
+    var un = out.corners.filter(function (c) { return c.unmeasured; }).map(function (c) { return c.name.toLowerCase() + ' corner'; })
+      .concat(out.edges.filter(function (e) { return e.unmeasured; }).map(function (e) { return e.name.toLowerCase() + ' edge'; }));
+    if (un.length && !found.forced) {
+      quality.checks.push({ id: 'contrast', label: 'Card stands out from the background', status: un.length > 3 ? 'fail' : 'warn', count: un.length,
+        detail: 'The ' + un.join(', ') + (un.length > 1 ? ' are' : ' is') + ' the same colour as the background, so wear there couldn\'t be checked. Use a background that contrasts with the card: white for dark cards, black for light ones.' });
+      finish(quality);
+    }
     out.sub = {
       centring: out.centring.score,
       corners: Math.min.apply(null, out.corners.map(function (c) { return c.score; })),

@@ -442,3 +442,23 @@ html.cam-open, html.cam-open body { overflow: hidden; }
 .best-match { font-size: 1.05rem; margin: 4px 0 6px; }
 .conf-pill { display: inline-block; font-size: .78rem; font-weight: 700; padding: 2px 9px; border-radius: 99px; margin-left: 4px; vertical-align: middle; }
 .conf-pill.ok { background: #dcf5e5; color: #05602f; } .conf-pill.warn { background: #fdf3d7; color: #8a5a00; } .conf-pill.fail { background: #fde2e2; color: #9b1c1c; }
+
+/* scan result: the card and its grade on top, details folded away */
+.id-top { display: flex; gap: 14px; align-items: flex-start; }
+.id-thumb { width: 96px; height: auto; flex: none; border-radius: 6px; background: var(--bg2); box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+.id-top h3 { margin: 2px 0 2px; font-family: var(--head); font-weight: 800; text-transform: uppercase; font-size: 1.2rem; color: var(--navy); line-height: 1.15; }
+.id-top p { margin: 0 0 6px; }
+.id-lead { margin-top: 6px !important; }
+.id-panel .btnrow { margin-top: 12px; }
+.ocr-note { display: flex; align-items: center; gap: 8px; color: var(--green); margin: 10px 0 0; }
+.dot-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+details.alt, details.more-detail, details.checks-box { margin-top: 10px; }
+details > summary { cursor: pointer; font-weight: 700; color: var(--green); padding: 6px 0; list-style-position: inside; }
+details.more-detail > summary { font-family: var(--head); text-transform: uppercase; font-size: .9rem; color: var(--navy); }
+details.more-detail[open] > summary { margin-bottom: 8px; }
+details.more-detail .panel { box-shadow: none; border: 1px solid var(--line); margin-top: 10px; }
+.result .grade-row { justify-content: space-between; }
+.result .cond { margin: 10px 0 2px; }
+.scan-photos-h { margin-top: 22px; }
+.std { font-size: .85rem; }
