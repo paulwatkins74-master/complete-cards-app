@@ -469,3 +469,7 @@ details.more-detail .panel { box-shadow: none; border: 1px solid var(--line); ma
 @media (max-width: 420px) { .scan-actions { grid-template-columns: 1fr; } .scan-actions .btn { flex-direction: row; gap: 6px; min-height: 48px; } }
 .scan-links { margin: 10px 0 0; }
 .scan-links a { font-weight: 600; }
+.site-note { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--green-soft); }
+.site-note p { margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.site-note .btnrow { margin-top: 8px; }
+.ok-note { color: var(--green); font-weight: 700; }

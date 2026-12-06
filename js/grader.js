@@ -221,8 +221,8 @@
       if (wish && cw) wish.onclick = function () {
         S.toggleWish(cw.key);
         var on = !!S.state.wishlist[cw.key];
-        if (window.App && window.App.toast) window.App.toast(on ? 'Added to your wishlist' : 'Removed from your wishlist');
         wish.classList.toggle('on', on); wish.textContent = '♥ ' + (on ? 'On wishlist' : 'Add to wishlist');
+        toSite('wishlist', cw, on, wish, on ? 'Added to your wishlist' : 'Removed from your wishlist');
       };
       box.querySelectorAll('[data-again]').forEach(function (b) {
         b.onclick = function () { // start fresh and go straight to the camera
@@ -233,9 +233,38 @@
       var add = box.querySelector('#scanAdd');
       if (add) add.onclick = function () {
         S.addCard(chosen.key, g.condition, 1, 0, 'Scanned: ' + g.name + ' rules ' + g.grade + ' ' + g.label + ' (' + g.areas.map(function (a) { return a.name.toLowerCase() + ' ' + fmt(a.grade); }).join(', ') + ')');
-        if (window.App && window.App.toast) window.App.toast('Added to your collection as ' + C.name);
         add.disabled = true; add.innerHTML = 'Added to collection ✓';
+        toSite('collection', chosen, true, add, 'Added to your collection as ' + C.name);
       };
+    }
+    // Also save to the customer's Complete Cards account (only when the app runs on completecards.com.au).
+    function toSite(kind, card, on, btn, done) {
+      var note = root.querySelector('[data-sitenote]'), Site = window.Site, toast = window.App && window.App.toast;
+      function show(html) { if (note) { note.hidden = !html; note.innerHTML = html || ''; } }
+      if (!Site || !Site.onSite()) { if (toast) toast(done); return; }
+      var label = kind === 'collection' ? 'collection' : 'wishlist';
+      show('<p class="small muted"><span class="dot-spin"></span> Saving to your Complete Cards ' + label + '…</p>');
+      Site.save(kind, card, on).then(function (r) {
+        if (r.saved) {
+          show('<p class="small ok-note">✓ ' + (kind === 'wishlist' && !on ? 'Removed from' : 'Saved to') + ' your ' + label + ' on completecards.com.au</p>');
+          if (toast) toast(done + ' on Complete Cards');
+          return;
+        }
+        if (r.reason === 'signed-out') {
+          show('<p class="small"><b>Sign in to save this to your Complete Cards account.</b> It\'s saved on this device for now.</p>' +
+            '<div class="btnrow"><a class="btn primary" href="' + esc(Site.loginUrl()) + '" target="_blank" rel="noopener">Sign in ↗</a>' +
+            '<button class="btn" data-retry-site>I\'ve signed in, save it</button></div>');
+        } else show('');
+        wireRetry();
+      }).catch(function (e) {
+        show('<p class="small bad">Couldn\'t save to your Complete Cards account: ' + esc((e && e.message) || e) + '. It\'s saved on this device.</p>' +
+          '<div class="btnrow"><button class="btn" data-retry-site>Try again</button></div>');
+        wireRetry();
+      });
+      function wireRetry() {
+        var b = note && note.querySelector('[data-retry-site]');
+        if (b) b.onclick = function () { toSite(kind, card, on, btn, done); };
+      }
     }
     function fmt(v) { return v == null ? 'not checked' : v; }
     // Read the printed name when the picture match is weak (or the card has no picture on the website).
@@ -377,6 +406,7 @@
         '<div class="scan-actions"><button class="btn primary" id="scanAdd">+ Add to collection<small>as ' + esc(C.name) + '</small></button>' +
         '<button class="btn' + (S.state.wishlist[c0.key] ? ' on' : '') + '" id="scanWish">♥ ' + (S.state.wishlist[c0.key] ? 'On wishlist' : 'Add to wishlist') + '</button>' +
         '<button class="btn" data-again>📷 Scan another card</button></div>' +
+        '<div class="site-note" data-sitenote hidden></div>' +
         '<p class="small scan-links"><a target="_blank" rel="noopener" href="' + esc(S.links.card(c0)) + '">View on Complete Cards ↗</a> · ' +
         '<a target="_blank" rel="noopener" href="' + esc(S.links.sell()) + '">Sell it to Complete Cards ↗</a></p>' +
         (c0.price ? '<p class="muted small">Estimated value in this condition: <b>' + money(c0.price * C.factor) + '</b> (Mint ' + money(c0.price) + ')</p>' : '') +
