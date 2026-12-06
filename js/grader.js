@@ -97,7 +97,8 @@
         var t0 = Date.now();
         try {
           state[id] = V.analyse(data, id, state.front, info);
-          if (id === 'front') { state.pick = 0; startOcr(); }
+          if (id === 'front') { state.pick = 0; state.backRead = null; startOcr(); startEmbed(); }
+          if (id === 'back') startBackRead();
         } catch (e) { failBusy(id, 'Something went wrong reading that photo.', (e && e.message) || String(e)); return; }
         showBusy(3);
         setTimeout(function () {
@@ -127,7 +128,7 @@
       b.onclick = function () {
         var id = b.dataset.cam, step = STEPS.filter(function (s) { return s.id === id; })[0];
         if (!ready(id)) return;
-        if (window.OCR && id === 'front') window.OCR.warm();
+        if (id === 'front') { if (window.OCR) window.OCR.warm(); if (window.Embed) window.Embed.warm(); }
         window.Camera.open({
           title: { front: 'Front of the card', back: 'Back of the card', shine: 'Shine photo' }[id], shine: id === 'shine', tip: step.camTip,
           onCapture: function (data, info) { process(id, data, info); },
@@ -215,6 +216,9 @@
       if (B) { drawCard(box.querySelector('[data-canvas="back"]'), B); drawCorners(box.querySelector('[data-corners="back"]'), B); }
       if (Sh) drawShine(box.querySelector('[data-canvas="shine"]'), Sh);
 
+      box.querySelectorAll('[data-backscan]').forEach(function (b) {
+        b.onclick = function () { var cam = root.querySelector('[data-cam="back"]'); if (cam) cam.click(); };
+      });
       box.querySelectorAll('[data-std]').forEach(function (b) { b.onclick = function () { setStd(b.dataset.std); renderResult(); }; });
       box.querySelectorAll('[data-pick]').forEach(function (b) { b.onclick = function () { state.pick = +b.dataset.pick; renderResult(); }; });
       var wish = box.querySelector('#scanWish'), cw = chosen || (id.matches[0] && id.matches[0].card);
@@ -283,22 +287,70 @@
         renderResult();
       });
     }
+    // AI picture fingerprint (embedding), the way the big card-ID apps match: runs after the photo is read
+    function startEmbed() {
+      var F = state.front, E = window.Embed;
+      if (!E || !E.available() || !F || !F.rect) return;
+      F._emb = { status: 'running' };
+      E.embedScan(F.rect).then(function (v) { return E.search(v, 200); }).then(function (res) {
+        var map = {}, min = 1; res.forEach(function (r) { map[r.key] = r.sim; if (r.sim < min) min = r.sim; });
+        F._emb = { status: 'done', map: map, min: min, list: res }; F._ranked = null;
+        if (state.front === F) { state.pick = 0; renderResult(); }
+      }).catch(function (e) { F._emb = { status: 'failed', error: (e && e.message) || String(e) }; });
+    }
+    // Read the name and card number printed on the back (asked for when the front match is unsure)
+    function startBackRead() {
+      var B = state.back, O = window.OCR;
+      state.backRead = null;
+      if (!O || !O.available() || !O.readBack || !B || !B.rect) return;
+      state.backRead = { status: 'running' };
+      O.readBack(B.rect, S.cardList()).then(function (res) {
+        if (state.back !== B) return;
+        state.backRead = { status: 'done', names: res.names, numbers: res.numbers, text: res.text }; state.pick = 0;
+        renderResult();
+      }).catch(function (e) {
+        if (state.back !== B) return;
+        state.backRead = { status: 'failed', error: (e && e.message) || String(e) };
+        renderResult();
+      });
+    }
     function bestDistance(F, c) {
       if (!c.sig || !F.sigs) return null;
       var b = 1; F.sigs.forEach(function (sg) { b = Math.min(b, V.sigDistance(sg, c.sig)); });
       return b;
     }
+    // the catalogue spells some players two ways (Fa’asuamaleaui / Fa'asuamaleaui): compare letters only
+    function same(a, b) { return String(a || '').toUpperCase().replace(/[^A-Z]/g, '') === String(b || '').toUpperCase().replace(/[^A-Z]/g, ''); }
+    function embOn(F) { return !!(F && F._emb && F._emb.status === 'done'); }
+    // One closeness score per card (higher = closer). The pixel pattern and, once ready, the AI fingerprint
+    // count half each; tested on blurred, dark and glary photos this picks the right player more often than either alone.
+    function cardScore(F, c, d) {
+      if (d === undefined) d = bestDistance(F, c);
+      if (d == null) return null;
+      var sd = (0.30 - d) / 0.10;
+      if (!embOn(F)) return sd;
+      var e = F._emb.map[c.key]; if (e == null) e = F._emb.min;
+      return 0.5 * sd + 0.5 * (e - 0.70) / 0.10;
+    }
+    function scored(F, c) { var d = bestDistance(F, c); return { card: c, distance: d, score: cardScore(F, c, d) }; }
+    // card numbers as printed ("078", "LH48"): letters must match, the number may drop its leading zeros
+    function numKey(no) { var m = String(no || '').toUpperCase().match(/^([A-Z]*)0*(\d+)$/); return m ? m[1] + ':' + m[2] : null; }
+    function numberHit(c) {
+      var r = state.backRead; if (!r || r.status !== 'done' || !r.numbers || !r.numbers.length) return false;
+      var k = numKey(c.no); return !!k && r.numbers.indexOf(k) >= 0;
+    }
     // Which card. The printed name (when read) settles the player; the picture picks the version.
     // Alternatives are only that player's other versions (parallels, inserts), never other players,
     // unless neither the name nor the picture is sure.
     function versionsOf(F, name) {
-      var ms = S.cardList().filter(function (c) { return c.name === name; }).map(function (c) {
-        var d = bestDistance(F, c), m = { card: c, distance: d };
-        if (d != null) m.conf = matchConf(m, F);
+      var ms = S.cardList().filter(function (c) { return same(c.name, name); }).map(function (c) {
+        var m = scored(F, c);
+        if (m.score != null) m.conf = matchConf(m, F);
         return m;
       });
-      ms.sort(function (a, b) { // closest picture first; cards with no picture after, priced ones first
-        return (a.distance == null ? 1 : a.distance) - (b.distance == null ? 1 : b.distance) || (b.card.price || 0) - (a.card.price || 0);
+      ms.sort(function (a, b) { // card number from the back first, then closest picture; no picture after, priced ones first
+        return (numberHit(b.card) ? 1 : 0) - (numberHit(a.card) ? 1 : 0) ||
+          (b.score == null ? -99 : b.score) - (a.score == null ? -99 : a.score) || (b.card.price || 0) - (a.card.price || 0);
       });
       return ms;
     }
@@ -306,17 +358,33 @@
       var fp = identify(F);
       fp.forEach(function (m) { m.conf = matchConf(m, F); });
       var pic = fp[0], o = state.ocr, named = o && o.status === 'done' && o.names && o.names.length ? o.names[0] : null;
+      var br = state.backRead, backName = br && br.status === 'done' && br.names && br.names.length ? br.names[0] : null;
+      if (backName && (!named || backName.score >= named.score || same(backName.name, named.name))) named = backName;
+      if (!named && br && br.status === 'done' && br.numbers && br.numbers.length) {
+        // no name read, but the card number from the back picks out the closest card that has it
+        var byNo = S.cardList().filter(numberHit).map(function (c) { return scored(F, c); })
+          .sort(function (a, b) { return (b.score == null ? -99 : b.score) - (a.score == null ? -99 : a.score); });
+        if (byNo.length && byNo[0].score != null && (!pic || byNo[0].score >= pic.score - 0.6)) {
+          var vs0 = versionsOf(F, byNo[0].card.name);
+          vs0.forEach(function (m) { m.conf = numberHit(m.card) ? Math.max(m.conf || 0, 85) : Math.min(m.conf || 0, 40); });
+          return { mode: 'back', matches: vs0.slice(0, 12), conf: vs0[0].conf, versions: vs0.length, numbered: true };
+        }
+      }
       if (named) {
+        var fromBack = named === backName;
         var pc = Math.round(95 * Math.min(1, named.score));
-        if (pic && pic.conf >= 75 && pic.card.name !== named.name) {
+        if (pic && pic.conf >= 75 && !same(pic.card.name, named.name)) {
           // a strong picture match beats a misread name; that player's versions first, then the name that was read
           var a = versionsOf(F, pic.card.name), b2 = versionsOf(F, named.name);
           a.concat(b2).forEach(function (m) { if (m.conf == null) m.conf = Math.round(pc / 2); });
           return { mode: 'picture', matches: a.concat(b2).slice(0, 12), conf: pic.conf, versions: a.length };
         }
-        var ms = versionsOf(F, named.name), agree = pic && pic.card.name === named.name;
-        ms.forEach(function (m) { m.conf = Math.max(m.conf || 0, agree && m.card === pic.card ? Math.max(pc, 97) : pc); });
-        return { mode: 'name', matches: ms.slice(0, 12), conf: ms[0].conf, name: named.name, versions: ms.length, agree: agree };
+        var ms = versionsOf(F, named.name), agree = pic && same(pic.card.name, named.name);
+        ms.forEach(function (m) {
+          m.conf = Math.max(m.conf || 0, agree && m.card === pic.card ? Math.max(pc, 97) : pc);
+          if (numberHit(m.card)) m.conf = Math.max(m.conf, 97);
+        });
+        return { mode: 'name', matches: ms.slice(0, 12), conf: ms[0].conf, name: named.name, versions: ms.length, agree: agree, fromBack: fromBack, numbered: numberHit(ms[0].card) };
       }
       if (pic && pic.conf >= 60) {
         var vs = versionsOf(F, pic.card.name);
@@ -365,36 +433,67 @@
       return { pct: Math.max(5, Math.min(99, 100 - p)), tips: tips };
     }
 
-    function ranked(F) { // every fingerprinted card by closeness to the photo (cached per photo)
+    function ranked(F) { // fingerprinted cards by closeness to the photo, best first (cached per photo)
       if (!F._ranked) {
-        var cards = S.cardList().filter(function (c) { return c.sig; });
-        F._ranked = cards.length && F.sigs ? V.identify(F.sigs, cards, 60) : [];
+        var cards = S.cardList().filter(function (c) { return c.sig; }), pool = [];
+        if (cards.length && F.sigs) {
+          pool = V.identify(F.sigs, cards, embOn(F) ? 200 : 60).map(function (m) { return m.card; });
+          if (embOn(F)) {
+            var seen = {}; pool.forEach(function (c) { seen[c.key] = 1; });
+            var byKey = S.cards ? S.cards() : null;
+            F._emb.list.forEach(function (r) {
+              if (seen[r.key]) return;
+              var c = byKey ? byKey[r.key] : S.cardList().filter(function (x) { return x.key === r.key; })[0];
+              if (c && c.sig) { pool.push(c); seen[r.key] = 1; }
+            });
+          }
+        }
+        F._ranked = pool.map(function (c) { return scored(F, c); }).sort(function (x, y) { return y.score - x.score; }).slice(0, 60);
       }
       return F._ranked;
     }
-    function identify(F) { return ranked(F).slice(0, 6).map(function (m) { return { card: m.card, distance: m.distance }; }); }
+    function identify(F) { return ranked(F).slice(0, 6).map(function (m) { return { card: m.card, distance: m.distance, score: m.score }; }); }
     function F() { return state.front; }
-    // How sure a picture match is. A phone photo never matches the website's scan exactly (light, angle, colour),
+    // How sure a picture match is. A phone photo never matches the website's picture exactly (light, angle, colour),
     // so what shows it's the right card is how far ahead it is of the closest OTHER player.
     function matchConf(m, front) {
-      var list = front ? ranked(front) : [], rival = 0.3;
-      for (var i = 0; i < list.length; i++) if (list[i].card.name !== m.card.name) { rival = list[i].distance; break; }
-      var lead = Math.max(0, rival - m.distance);
-      var sep = 1 - Math.exp(-lead / 0.03);                                  // 0.02 ahead -> ~50%, 0.05 -> ~80%, 0.09 -> ~95%
-      var close = Math.max(0, Math.min(1, (0.27 - m.distance) / 0.08));     // no better than a random card -> 0
+      if (m.score == null) return 1;
+      var list = front ? ranked(front) : [], rival = null;
+      for (var i = 0; i < list.length; i++) if (!same(list[i].card.name, m.card.name)) { rival = list[i].score; break; }
+      if (rival == null) rival = m.score - 0.5;
+      var lead = Math.max(0, m.score - rival);
+      // tested on hard photos: with the AI fingerprint a wrong player led by at most 0.07 (-> under 50%), without it 0.15
+      var sep = 1 - Math.exp(-lead / (embOn(front) ? 0.11 : 0.22));
+      var close = Math.max(0, Math.min(1, (m.score + 1.2) / 0.8));            // no closer than a random card -> 0
       var q = front && front.quality.confidence != null ? front.quality.confidence : 100;
       return Math.max(1, Math.min(99, Math.round(100 * sep * close * (0.9 + 0.1 * q / 100))));
     }
+    // Under 50% sure which card it is: ask for the back, where the name and card number are printed
+    function backAsk(cf) {
+      var br = state.backRead, busy = (state.ocr && state.ocr.status === 'running') || (state.front && state.front._emb && state.front._emb.status === 'running');
+      if (cf >= 50 || busy || (br && br.status === 'running')) return '';
+      if (!state.back) return '<div class="back-ask"><p><b>Only ' + cf + '% sure which card this is.</b> Scan the back and I\'ll read its name and card number to confirm it.</p>' +
+        '<button class="btn primary" data-backscan>📷 Scan the back</button></div>';
+      if (br && br.status === 'done' && !(br.names && br.names.length) && !(br.numbers && br.numbers.length))
+        return '<div class="back-ask"><p><b>Couldn\'t read the name or number on the back.</b> Retake it closer, flat and in good light, or pick your card below.</p>' +
+          '<button class="btn" data-backscan>📷 Retake the back</button></div>';
+      return '';
+    }
     function identifyHtml(id, chosen, g) {
       var C = S.COND[g.condition], o = state.ocr, ms = id.matches;
-      var reading = o && o.status === 'running' ? '<p class="small ocr-note"><span class="dot-spin"></span> Reading the name on the card…</p>' : '';
+      var br = state.backRead, F0 = state.front;
+      var reading = (o && o.status === 'running' ? '<p class="small ocr-note"><span class="dot-spin"></span> Reading the name on the card…</p>' : '') +
+        (F0 && F0._emb && F0._emb.status === 'running' ? '<p class="small ocr-note"><span class="dot-spin"></span> Checking the picture against every card…</p>' : '') +
+        (br && br.status === 'running' ? '<p class="small ocr-note"><span class="dot-spin"></span> Reading the name and card number on the back…</p>' : '');
       if (!ms.length) {
         return '<section class="panel id-panel"><div class="id-top"><canvas class="id-thumb" data-thumb></canvas><div><small class="muted">Which card?</small>' +
           '<h3>Not recognised yet</h3><p class="muted small">' + (o && o.status === 'running' ? 'Reading the name on the card…' : 'Search for it above, then add it with the condition shown below.') + '</p></div></div>' + reading +
           '<div class="scan-actions"><button class="btn" data-again>📷 Scan another card</button></div></section>';
       }
       var c0 = chosen || ms[0].card, s0 = S.sets()[c0.setKey] || {}, cf = (ms[state.pick] || ms[0]).conf;
-      var lead = id.mode === 'name'
+      var lead = id.mode === 'back' ? 'Card number read from the back of the card.'
+        : id.mode === 'name' && id.fromBack ? 'Name' + (id.numbered ? ' and card number' : '') + ' read from the back of the card.'
+        : id.mode === 'name'
         ? (id.agree ? 'Name read from the card and matched to its picture.' : 'Name read from the card.') + (id.versions > 1 ? ' ' + id.versions + ' versions of this player are in the catalogue: check it\'s yours below.' : '')
         : id.weak ? 'Best guess from the picture. Not right? Tap the right card below or search above.'
           : 'Matched to the picture on Complete Cards.' + (id.versions > 1 ? ' Other versions of this player are below.' : '');
@@ -403,15 +502,15 @@
         return '<button class="match' + (m.card === chosen ? ' on' : '') + '" data-pick="' + i + '">' +
           (src ? '<img src="' + esc(src) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">' : '<span class="noimg">No picture</span>') +
           '<span><b>' + esc(c.name) + '</b><small>' + esc(s.name) + ' · #' + esc(c.no) + '</small><small>' + (c.price ? money(c.price) + ' Mint' : 'No price') +
-          (m.distance != null ? ' · ' + matchConf(m, state.front) + '% match' : '') + '</small></span></button>';
+          (m.score != null ? ' · ' + matchConf(m, state.front) + '% match' : '') + '</small></span></button>';
       }).join('');
-      var alt = id.mode === 'name' && id.versions > 1 && !id.agree;
+      var alt = id.mode === 'name' && id.versions > 1 && !id.agree && !id.numbered;
       return '<section class="panel id-panel">' +
         '<div class="id-top"><canvas class="id-thumb" data-thumb></canvas><div>' +
         '<small class="muted">' + (cf >= 50 ? 'This card is' : cf >= 20 ? 'Best guess' : 'Closest card found (probably not yours)') + '</small><h3>' + esc(c0.name) + '</h3>' +
         '<p class="muted small">' + esc(s0.name || '') + ' · #' + esc(c0.no) + '</p>' +
         '<span class="conf-pill ' + confLevel(cf) + '">' + cf + '% sure</span>' +
-        '<p class="small muted id-lead">' + esc(lead) + '</p></div></div>' + reading +
+        '<p class="small muted id-lead">' + esc(lead) + '</p></div></div>' + reading + backAsk(cf) +
         '<div class="scan-actions"><button class="btn primary" id="scanAdd">+ Add to collection<small>as ' + esc(C.name) + '</small></button>' +
         '<button class="btn' + (S.state.wishlist[c0.key] ? ' on' : '') + '" id="scanWish">♥ ' + (S.state.wishlist[c0.key] ? 'On wishlist' : 'Add to wishlist') + '</button>' +
         '<button class="btn" data-again>📷 Scan another card</button></div>' +

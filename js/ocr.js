@@ -13,6 +13,10 @@
       document.head.appendChild(s);
     });
   }
+  var NAME_P = { tessedit_pageseg_mode: '6', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\'- ' },
+    BACK_P = { tessedit_pageseg_mode: '11', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789#\'- ' };
+  var queue = Promise.resolve();
+  function serial(fn) { var p = queue.then(fn, fn); queue = p.catch(function () {}); return p; } // one reading at a time
   function getWorker() {
     if (!workerP) {
       workerP = loadScript(BASE + 'tesseract.min.js').then(function () {
@@ -20,7 +24,7 @@
           workerPath: abs(BASE + 'worker.min.js'), corePath: abs(BASE), langPath: abs(BASE), gzip: true, cacheMethod: 'write'
         });
       }).then(function (w) {
-        return w.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz\'- ' }).then(function () { return w; });
+        return w;
       });
       workerP.catch(function () { workerP = null; });
     }
@@ -86,7 +90,7 @@
   // words read -> player names in the catalogue, best first
   function matchNames(words, cards) {
     var names = {};
-    cards.forEach(function (c) { if (c.name) (names[c.name] = names[c.name] || []).push(c); });
+    cards.forEach(function (c) { if (!c.name) return; var k = c.name.replace(/[’‘`]/g, "'"); (names[k] = names[k] || []).push(c); }); // one spelling per player
     var W = words.map(norm).filter(function (w) { return w.length >= 4; });
     var res = [];
     Object.keys(names).forEach(function (name) {
@@ -112,8 +116,9 @@
   }
 
   // -> Promise<{ words: [...], text, names: [{name, score, cards}] }>
-  function readName(rect, cards) {
-    return getWorker().then(function (w) {
+  function readName(rect, cards) { return serial(function () { return readName1(rect, cards); }); }
+  function readName1(rect, cards) {
+    return getWorker().then(function (w) { return w.setParameters(NAME_P).then(function () { return w; }); }).then(function (w) {
       var cs = strips(rect), words = [], text = [];
       var done = false;
       return cs.reduce(function (p, c) {
@@ -132,7 +137,53 @@
     });
   }
 
+  // The back of the card: its whole text (name, card number, stats), read the right way up and turned,
+  // since backs are often printed sideways. -> { names, numbers: ['LH:48', ':78'], text }
+  function numKey(t) {
+    var m = String(t || '').toUpperCase().replace(/^(NO\.?|#)/, '').replace(/[^A-Z0-9]/g, '').match(/^([A-Z]{0,4})0*(\d{1,3})$/);
+    return m ? m[1] + ':' + m[2] : null;
+  }
+  function backCanvases(rect) {
+    var card = root.Vision.rectCardRegion(rect), W = card.width, H = card.height, d = card.data;
+    var f = Math.max(1, 1100 / Math.max(W, H)), src = document.createElement('canvas'); src.width = W; src.height = H;
+    var sx = src.getContext('2d'), im = sx.createImageData(W, H);
+    for (var i = 0; i < W * H; i++) { var g = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = g; im.data[i * 4 + 3] = 255; }
+    sx.putImageData(im, 0, 0);
+    return [0, 90, -90, 180].map(function (deg) {
+      var side = deg % 180 !== 0, c = document.createElement('canvas');
+      c.width = Math.round((side ? H : W) * f); c.height = Math.round((side ? W : H) * f);
+      var x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+      x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180); x.drawImage(src, -W * f / 2, -H * f / 2, W * f, H * f);
+      return c;
+    });
+  }
+  function readBack(rect, cards) { return serial(function () { return readBack1(rect, cards); }); }
+  function readBack1(rect, cards) {
+    var known = {}; cards.forEach(function (c) { var k = numKey(c.no); if (k) known[k] = 1; });
+    return getWorker().then(function (w) { return w.setParameters(BACK_P).then(function () { return w; }); }).then(function (w) {
+      var cs = backCanvases(rect), words = [], text = [], numbers = [], done = false;
+      return cs.reduce(function (p, c) {
+        return p.then(function () {
+          if (done) return;
+          return w.recognize(c).then(function (r) {
+            var t = (r.data && r.data.text) || '';
+            text.push(t.replace(/\s+/g, ' ').trim());
+            t.split(/\s+/).forEach(function (x) {
+              var k = numKey(x);
+              if (k && known[k] && k.charAt(0) !== ':' && numbers.indexOf(k) < 0) numbers.push(k); // lettered numbers (LH48) are reliable
+              else if (k && known[k] && /^(NO\.?|#)/i.test(x) && numbers.indexOf(k) < 0) numbers.push(k); // "#78", "No. 78"
+              if (norm(x).length >= 3) words.push(x);
+            });
+            var m = matchNames(words, cards); if (m[0] && m[0].score >= 0.99 && numbers.length) done = true;
+          });
+        });
+      }, Promise.resolve()).then(function () {
+        return { words: words, numbers: numbers, text: text.join(' | '), names: matchNames(words, cards) };
+      });
+    });
+  }
+
   function available() { return location.protocol === 'http:' || location.protocol === 'https:'; }
 
-  root.OCR = { _canvases: strips, readName: readName, matchNames: matchNames, available: available, warm: function () { if (available()) getWorker().catch(function () {}); } };
+  root.OCR = { _canvases: strips, readName: readName, readBack: readBack, _backCanvases: backCanvases, matchNames: matchNames, available: available, warm: function () { if (available()) getWorker().catch(function () {}); } };
 })(window);
