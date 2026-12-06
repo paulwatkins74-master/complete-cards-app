@@ -279,7 +279,7 @@
       state.ocr = { status: 'running' }; // always: the name confirms the player and rules out other players
       O.readName(F.rect, S.cardList()).then(function (res) {
         if (state.front !== F) return;
-        state.ocr = { status: 'done', names: res.names, text: res.text }; state.pick = 0;
+        state.ocr = { status: 'done', names: res.names, numbers: res.numbers || [], text: res.text }; state.pick = 0;
         renderResult();
       }).catch(function (e) {
         if (state.front !== F) return;
@@ -335,9 +335,15 @@
     function scored(F, c) { var d = bestDistance(F, c); return { card: c, distance: d, score: cardScore(F, c, d) }; }
     // card numbers as printed ("078", "LH48"): letters must match, the number may drop its leading zeros
     function numKey(no) { var m = String(no || '').toUpperCase().match(/^([A-Z]*)0*(\d+)$/); return m ? m[1] + ':' + m[2] : null; }
+    // card numbers read so far, from the front's corners and from the back
+    function numbersRead() {
+      var out = [];
+      [state.ocr, state.backRead].forEach(function (r) { if (r && r.status === 'done' && r.numbers) r.numbers.forEach(function (n) { if (out.indexOf(n) < 0) out.push(n); }); });
+      return out;
+    }
     function numberHit(c) {
-      var r = state.backRead; if (!r || r.status !== 'done' || !r.numbers || !r.numbers.length) return false;
-      var k = numKey(c.no); return !!k && r.numbers.indexOf(k) >= 0;
+      var ns = numbersRead(); if (!ns.length) return false;
+      var k = numKey(c.no); return !!k && ns.indexOf(k) >= 0;
     }
     // Which card. The printed name (when read) settles the player; the picture picks the version.
     // Alternatives are only that player's other versions (parallels, inserts), never other players,
@@ -360,14 +366,15 @@
       var pic = fp[0], o = state.ocr, named = o && o.status === 'done' && o.names && o.names.length ? o.names[0] : null;
       var br = state.backRead, backName = br && br.status === 'done' && br.names && br.names.length ? br.names[0] : null;
       if (backName && (!named || backName.score >= named.score || same(backName.name, named.name))) named = backName;
-      if (!named && br && br.status === 'done' && br.numbers && br.numbers.length) {
+      if (!named && numbersRead().length) {
         // no name read, but the card number from the back picks out the closest card that has it
         var byNo = S.cardList().filter(numberHit).map(function (c) { return scored(F, c); })
           .sort(function (a, b) { return (b.score == null ? -99 : b.score) - (a.score == null ? -99 : a.score); });
         if (byNo.length && byNo[0].score != null && (!pic || byNo[0].score >= pic.score - 0.6)) {
           var vs0 = versionsOf(F, byNo[0].card.name);
-          vs0.forEach(function (m) { m.conf = numberHit(m.card) ? Math.max(m.conf || 0, 85) : Math.min(m.conf || 0, 40); });
-          return { mode: 'back', matches: vs0.slice(0, 12), conf: vs0[0].conf, versions: vs0.length, numbered: true };
+          vs0.forEach(function (m) { m.conf = numberHit(m.card) ? Math.max(m.conf || 0, pic && same(pic.card.name, m.card.name) ? 97 : 85) : Math.min(m.conf || 0, 40); });
+          var nb = br && br.status === 'done' && br.numbers && br.numbers.some(function (n) { return numberHit({ no: n.replace(':', '') }); });
+          return { mode: 'number', matches: vs0.slice(0, 12), conf: vs0[0].conf, versions: vs0.length, numbered: true, fromBack: !!nb };
         }
       }
       if (named) {
@@ -491,8 +498,9 @@
           '<div class="scan-actions"><button class="btn" data-again>📷 Scan another card</button></div></section>';
       }
       var c0 = chosen || ms[0].card, s0 = S.sets()[c0.setKey] || {}, cf = (ms[state.pick] || ms[0]).conf;
-      var lead = id.mode === 'back' ? 'Card number read from the back of the card.'
+      var lead = id.mode === 'number' ? 'Card number read from the ' + (id.fromBack ? 'back of the card' : 'card') + ' and matched to its picture.'
         : id.mode === 'name' && id.fromBack ? 'Name' + (id.numbered ? ' and card number' : '') + ' read from the back of the card.'
+        : id.mode === 'name' && id.numbered ? 'Name and card number read from the card.'
         : id.mode === 'name'
         ? (id.agree ? 'Name read from the card and matched to its picture.' : 'Name read from the card.') + (id.versions > 1 ? ' ' + id.versions + ' versions of this player are in the catalogue: check it\'s yours below.' : '')
         : id.weak ? 'Best guess from the picture. Not right? Tap the right card below or search above.'
