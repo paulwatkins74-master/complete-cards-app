@@ -1,0 +1,306 @@
+/* Scan & grade screen: guides the photos, rejects ones that aren't good enough,
+ * then grades the card automatically and identifies it from the catalogue. */
+(function () {
+  'use strict';
+  var V = window.Vision, S = window.Store, G = window.Standards;
+  function getStd() { try { return localStorage.getItem('cc-grade-std') || 'psa'; } catch (e) { return 'psa'; } }
+  function setStd(v) { try { localStorage.setItem('cc-grade-std', v); } catch (e) { /* ignore */ } }
+
+  var STEPS = [
+    { id: 'front', title: 'Front', need: true,
+      tip: 'Lay the card flat on a plain dark surface (a black cloth or mouse mat is ideal) in bright, even light. Tap Take photo, line the card up with the outline and hold still. The app takes the photo by itself when it\'s sharp.',
+      camTip: 'Line the card up with the outline, straight from above.' },
+    { id: 'back', title: 'Back', need: false,
+      tip: 'Turn the card over and take the same photo of the back. This adds the back\'s centring, corners and edges to the grade.',
+      camTip: 'Line the back of the card up with the outline.' },
+    { id: 'shine', title: 'Surface (shine)', need: false,
+      tip: 'Turn the card face up again and tilt it toward a lamp or window until the light shines across most of the card. Scratches, dents, creases and print lines show up in the reflection.',
+      camTip: 'Tilt the card so the light shines across it, then hold still.' }
+  ];
+
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function money(n) { return new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' }).format(n || 0); }
+
+  function decode(file, cb) {
+    var url = URL.createObjectURL(file), im = new Image();
+    im.onload = function () {
+      var f = Math.min(1, 3200 / Math.max(im.naturalWidth, im.naturalHeight));
+      var w = Math.round(im.naturalWidth * f), h = Math.round(im.naturalHeight * f);
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var x = c.getContext('2d'); x.drawImage(im, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      cb(null, x.getImageData(0, 0, w, h));
+    };
+    im.onerror = function () { cb(new Error('That file isn\'t a photo this browser can open. Use a JPEG or PNG.')); };
+    im.src = url;
+  }
+  function toCanvas(im, maxW) {
+    var c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+    c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(im.data), im.width, im.height), 0, 0);
+    if (!maxW || im.width <= maxW) return c;
+    var d = document.createElement('canvas'); d.width = maxW; d.height = Math.round(im.height * maxW / im.width);
+    d.getContext('2d').drawImage(c, 0, 0, d.width, d.height);
+    return d;
+  }
+
+  function mount(root) {
+    var state = { front: null, back: null, shine: null, pick: 0 };
+
+    root.innerHTML =
+      '<div class="scan">' +
+      '<div class="scan-steps">' + STEPS.map(function (s, i) {
+        return '<section class="panel scan-step" data-step="' + s.id + '">' +
+          '<div class="scan-head"><span class="num">' + (i + 1) + '</span><h3>' + s.title + (s.need ? '' : ' <small class="muted">optional</small>') + '</h3><span class="chip" data-chip></span></div>' +
+          '<p class="muted small">' + s.tip + '</p>' +
+          '<div class="btnrow"><button class="btn primary" data-cam="' + s.id + '"><span aria-hidden="true">📷</span> <span data-label>Take photo</span></button>' +
+          '<label class="btn file"><input type="file" accept="image/*" data-file="' + s.id + '">Upload a photo</label>' +
+          '<input type="file" accept="image/*" capture="environment" data-file="' + s.id + '" data-app hidden></div>' +
+          '<div class="scan-out" data-out></div></section>';
+      }).join('') + '</div>' +
+      '<div id="scanResult"></div></div>';
+
+    function ready(id) {
+      if (id !== 'front' && !(state.front && state.front.quality.ok)) { note(id, 'fail', 'Take a good front photo first.'); return false; }
+      return true;
+    }
+    function process(id, data) {
+      note(id, 'busy', 'Checking the photo…');
+      setTimeout(function () { // let the "checking" message paint first
+        try {
+          state[id] = V.analyse(data, id, state.front);
+          if (id === 'front') state.pick = 0;
+        } catch (e) { note(id, 'fail', 'Something went wrong reading that photo. Try another.'); return; }
+        renderStep(id); renderResult();
+        // show the answer straight away: which card it is and its grade (or the photo checks if it was rejected)
+        var target = state[id] && state[id].quality.ok ? root.querySelector('#scanResult') : stepEl(id);
+        if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 30);
+    }
+    root.querySelectorAll('[data-file]').forEach(function (inp) {
+      inp.onchange = function () {
+        var f = inp.files && inp.files[0], id = inp.dataset.file; inp.value = '';
+        if (!f || !ready(id)) return;
+        note(id, 'busy', 'Checking the photo…');
+        decode(f, function (err, data) {
+          if (err) { note(id, 'fail', err.message); return; }
+          process(id, data);
+        });
+      };
+    });
+    root.querySelectorAll('[data-cam]').forEach(function (b) {
+      b.onclick = function () {
+        var id = b.dataset.cam, step = STEPS.filter(function (s) { return s.id === id; })[0];
+        if (!ready(id)) return;
+        window.Camera.open({
+          title: { front: 'Front of the card', back: 'Back of the card', shine: 'Shine photo' }[id], shine: id === 'shine', tip: step.camTip,
+          onCapture: function (data) { process(id, data); },
+          onFallback: function (kind) {
+            var inp = root.querySelector('[data-file="' + id + '"]' + (kind === 'camera-app' ? '[data-app]' : ':not([data-app])'));
+            if (inp) inp.click();
+          }
+        });
+      };
+    });
+
+    function stepEl(id) { return root.querySelector('[data-step="' + id + '"]'); }
+    function note(id, kind, text) {
+      var el = stepEl(id), chip = el.querySelector('[data-chip]');
+      chip.className = 'chip ' + kind;
+      chip.textContent = kind === 'busy' ? 'Checking…' : kind === 'fail' ? 'Retake' : '';
+      el.querySelector('[data-out]').innerHTML = '<p class="small ' + (kind === 'fail' ? 'bad' : 'muted') + '">' + esc(text) + '</p>';
+    }
+
+    function renderStep(id) {
+      var r = state[id], el = stepEl(id), out = el.querySelector('[data-out]'), chip = el.querySelector('[data-chip]');
+      if (!r) return;
+      var ok = r.quality.ok;
+      chip.className = 'chip ' + (ok ? 'ok' : 'fail');
+      chip.textContent = ok ? 'Good photo' : 'Retake';
+      el.querySelector('[data-label]').textContent = 'Retake photo';
+      out.innerHTML = (ok ? '' : '<p class="small bad"><b>This photo can\'t be graded.</b> Fix the problems marked ✕ and take it again.</p>') +
+        '<ul class="checks">' + r.quality.checks.map(function (k) {
+          return '<li class="' + k.status + '"><b>' + (k.status === 'pass' ? '✓' : k.status === 'warn' ? '!' : '✕') + '</b><span><strong>' + esc(k.label) + '.</strong> ' + esc(k.detail) + '</span></li>';
+        }).join('') + '</ul>';
+      if (r.rect) {
+        var c = toCanvas(V.rectCardRegion(r.rect), 200);
+        c.className = 'scan-thumb'; out.insertBefore(c, out.firstChild);
+      }
+    }
+
+    function renderResult() {
+      var box = root.querySelector('#scanResult'), F = state.front;
+      if (!F || !F.quality.ok) { box.innerHTML = ''; return; }
+      var B = state.back && state.back.quality.ok ? state.back : null;
+      var Sh = state.shine && state.shine.quality.ok ? state.shine : null;
+      var all = G.evaluateAll(F, B, Sh), std = all[getStd()] ? getStd() : 'psa', g = all[std], C = S.COND[g.condition];
+      var matches = identify(F);
+      var chosen = matches[state.pick] && matches[state.pick].card;
+      var missing = [];
+      if (!B) missing.push('the back');
+      if (!Sh) missing.push('the surface (shine photo)');
+      var others = Object.keys(all).filter(function (k) { return k !== std; }).map(function (k) { return all[k].name + ' ' + all[k].grade + ' ' + all[k].label; });
+
+      box.innerHTML = identifyHtml(matches, chosen, g) +
+        '<section class="panel result">' +
+        '<div class="std-pick" role="tablist" aria-label="Grading standard"><span class="muted small">Grade to:</span>' + G.list.map(function (x) {
+          return '<button role="tab" class="std' + (x.id === std ? ' on' : '') + '" aria-selected="' + (x.id === std) + '" data-std="' + x.id + '">' + esc(x.name) + ' rules</button>';
+        }).join('') + '</div>' +
+        '<div class="grade-row"><div class="grade-big"><span>' + g.grade + '</span><small>' + esc(g.label) + '<br>' + esc(g.full) + '</small></div>' +
+        '<div><p class="cond">Complete Cards condition: <b>' + esc(C.name) + '</b> ' + '★'.repeat(C.stars) + '</p>' +
+        '<p class="muted small">About ' + C.range + ' of the Mint price. ' + (missing.length ? 'Not checked yet: ' + missing.join(' and ') + '. Add ' + (missing.length > 1 ? 'those photos' : 'that photo') + ' for a complete grade.' : 'Front, back and surface all checked.') + '</p>' +
+        '<p class="muted small">On the other scales: ' + esc(others.join(' · ')) + '</p></div></div>' +
+        '<div class="subgrades">' + g.areas.map(function (a) {
+          return '<div><small>' + a.name + (g.subgrades ? ' subgrade' : '') + '</small><b>' + (a.grade == null ? '—' : a.grade) + '</b>' + (a.grade == null ? '<small class="muted">' + (a.key === 'centring' ? 'no border' : 'not checked') + '</small>' : '') + '</div>';
+        }).join('') + '</div>' +
+        '<h4>Why ' + (g.subgrades ? 'these grades' : 'this grade') + '</h4>' +
+        '<p class="small">' + (g.subgrades || g.grade >= 10 ? '' : 'Held to ' + G.an(g.grade) + ' by ' + esc(g.limiting.join(' and ')) + '. ') + esc(g.note) + '</p>' +
+        (g.extra ? '<p class="small"><b>' + esc(g.extra) + '</b></p>' : '') +
+        '<ul class="why">' + g.areas.map(function (a) {
+          return '<li><b>' + a.name + (a.grade != null ? ' (' + a.grade + ')' : '') + '.</b> ' + a.why.map(esc).join(' ') + '</li>';
+        }).join('') + '</ul>' +
+        '</section>' +
+        detailHtml(F, B, Sh) +
+        '<p class="muted small">An automatic estimate from your photos, measured in millimetres on the straightened card. It follows the published grading rules of each company but isn\'t a grade from PSA, Beckett, CGC or any grading company.</p>';
+
+      drawCard(box.querySelector('[data-canvas="front"]'), F);
+      drawCorners(box.querySelector('[data-corners="front"]'), F);
+      if (B) { drawCard(box.querySelector('[data-canvas="back"]'), B); drawCorners(box.querySelector('[data-corners="back"]'), B); }
+      if (Sh) drawShine(box.querySelector('[data-canvas="shine"]'), Sh);
+
+      box.querySelectorAll('[data-std]').forEach(function (b) { b.onclick = function () { setStd(b.dataset.std); renderResult(); }; });
+      box.querySelectorAll('[data-pick]').forEach(function (b) { b.onclick = function () { state.pick = +b.dataset.pick; renderResult(); }; });
+      var add = box.querySelector('#scanAdd');
+      if (add) add.onclick = function () {
+        S.addCard(chosen.key, g.condition, 1, 0, 'Scanned: ' + g.name + ' rules ' + g.grade + ' ' + g.label + ' (' + g.areas.map(function (a) { return a.name.toLowerCase() + ' ' + fmt(a.grade); }).join(', ') + ')');
+        if (window.App && window.App.toast) window.App.toast('Added to your collection as ' + C.name);
+        add.disabled = true; add.textContent = 'Added ✓';
+      };
+    }
+    function fmt(v) { return v == null ? 'not checked' : v; }
+
+    function identify(F) {
+      var cards = S.cardList().filter(function (c) { return c.sig; });
+      if (!cards.length || !F.sigs) return [];
+      return V.identify(F.sigs, cards, 6);
+    }
+    function identifyHtml(matches, chosen, g) {
+      if (!matches.length) return '<section class="panel"><h3>Which card is it?</h3><p class="muted">This catalogue has no card fingerprints yet, so the card can\'t be identified automatically. Search for it above and add it with the condition shown.</p></section>';
+      var best = matches[0], close = best.distance < 0.15;
+      var strong = best.distance < 0.11 && (!matches[1] || matches[1].distance - best.distance > 0.04);
+      var same = close && matches.filter(function (m) { return m.distance - best.distance < 0.02; }).length > 1;
+      var C = S.COND[g.condition];
+      return '<section class="panel"><h3>Which card is it?</h3>' +
+        '<p class="muted small">' + (strong ? 'Identified from the Complete Cards catalogue.' : same ? 'Several versions of this card look alike (for example parallels). Pick the one you have.' : 'Not a confident match. Pick the right card below, or search for it above.') + '</p>' +
+        '<div class="matches">' + matches.map(function (m, i) {
+          var c = m.card, s = S.sets()[c.setKey] || {}, src = S.img(c.sport, c.front);
+          var conf = Math.max(0, Math.min(99, Math.round((1 - m.distance / 0.25) * 100)));
+          return '<button class="match' + (m.card === chosen ? ' on' : '') + '" data-pick="' + i + '">' +
+            (src ? '<img src="' + esc(src) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">' : '<span class="noimg">No image</span>') +
+            '<span><b>' + esc(c.name) + '</b><small>' + esc(s.name) + ' · #' + esc(c.no) + '</small><small>' + (c.price ? money(c.price) + ' Mint' : 'No price') + ' · ' + conf + '% match</small></span></button>';
+        }).join('') + '</div>' +
+        (chosen ? '<div class="btnrow"><button class="btn primary" id="scanAdd">Add ' + esc(chosen.name) + ' as ' + esc(C.name) + '</button>' +
+          '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.card(chosen)) + '">View on Complete Cards ↗</a>' +
+          '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.sell()) + '">Sell it to Complete Cards ↗</a></div>' +
+          (chosen.price ? '<p class="muted small">Estimated value in this condition: <b>' + money(chosen.price * C.factor) + '</b></p>' : '') : '') +
+        '</section>';
+    }
+
+    function pct(r) { var a = Math.round(r * 100); return a + '/' + (100 - a); }
+    function sideDetail(r, label) {
+      var c = r.centring;
+      return '<div class="panel"><h3>' + label + '</h3>' +
+        '<div class="scan-detail"><canvas data-canvas="' + r.side + '"></canvas><div>' +
+        '<h4>Centring</h4>' + (c.borderless ? '<p class="muted small">No printed border on this side, so centring can\'t be measured and doesn\'t count toward the grade.</p>'
+          : '<div class="kv"><span>Left / right</span><b>' + pct(c.lr) + '</b></div><div class="kv"><span>Top / bottom</span><b>' + pct(c.tb) + '</b></div>' +
+          '<div class="kv"><span>Borders (mm)</span><b>L ' + c.mm.left.toFixed(1) + ' · R ' + c.mm.right.toFixed(1) + ' · T ' + c.mm.top.toFixed(1) + ' · B ' + c.mm.bottom.toFixed(1) + '</b></div>' +
+          '') +
+        '<h4>Corners</h4><div class="corner-grid" data-corners="' + r.side + '"></div>' +
+        '<h4>Edges</h4>' + r.edges.map(function (e) {
+          var bits = [];
+          if (e.chipMm2 > 0.01) bits.push(e.chipMm2.toFixed(2) + ' mm² chipped');
+          if (e.whiteMm2 > 0.01) bits.push(e.whiteMm2.toFixed(2) + ' mm² whitening');
+          return '<div class="kv"><span>' + e.name + '</span><b>' + esc(G.WEAR[G.edgeLevel(e)]) + (bits.length ? ' <small class="muted">' + bits.join(', ') + '</small>' : '') + '</b></div>';
+        }).join('') +
+        '</div></div></div>';
+    }
+    function detailHtml(F, B, Sh) {
+      return sideDetail(F, 'Front') + (B ? sideDetail(B, 'Back') : '') +
+        (Sh ? '<div class="panel"><h3>Surface</h3><div class="scan-detail"><canvas data-canvas="shine"></canvas><div>' +
+          '<div class="kv"><span>Checked in the reflection</span><b>' + Math.round(Sh.surface.coverage * 100) + '% of the card</b></div>' +
+          '<div class="kv"><span>Scratches or creases</span><b>' + Sh.surface.lines + '</b></div>' +
+          '<div class="kv"><span>Dents, spots or marks</span><b>' + Sh.surface.specks + '</b></div>' +
+          '<div class="kv"><span>Result</span><b>' + esc(G.SURF[G.surfaceClass(Sh.surface)]) + '</b></div>' +
+          '<p class="muted small">Marks found are boxed in red on the photo.</p></div></div></div>' : '');
+    }
+
+    function drawCard(canvas, r) {
+      if (!canvas) return;
+      var rect = r.rect, src = toCanvas(rect.img), maxW = 360, f = maxW / src.width;
+      canvas.width = maxW; canvas.height = Math.round(src.height * f);
+      var x = canvas.getContext('2d'); x.drawImage(src, 0, 0, canvas.width, canvas.height);
+      var m = rect.m * f, W = rect.W * f, H = rect.H * f, c = r.centring;
+      x.lineWidth = 1.5; x.strokeStyle = '#38bdf8'; x.strokeRect(m, m, W, H);
+      if (!c.borderless) {
+        x.strokeStyle = '#fb923c'; x.setLineDash([4, 3]);
+        x.strokeRect(m + c.px.left * f, m + c.px.top * f, W - (c.px.left + c.px.right) * f, H - (c.px.top + c.px.bottom) * f);
+        x.setLineDash([]);
+      }
+      x.fillStyle = '#ef4444';
+      r.edges.forEach(function (e) {
+        e.marks.forEach(function (mk) {
+          var t = mk[0], d = mk[1], px, py;
+          if (e.side === 'left') { px = rect.m + d; py = rect.m + t; } else if (e.side === 'right') { px = rect.m + rect.W - 1 - d; py = rect.m + t; }
+          else if (e.side === 'top') { px = rect.m + t; py = rect.m + d; } else { px = rect.m + t; py = rect.m + rect.H - 1 - d; }
+          x.fillRect(px * f - 1, py * f - 1, 2, 2);
+        });
+      });
+      x.strokeStyle = '#ef4444'; x.lineWidth = 2;
+      r.corners.forEach(function (k) {
+        if (G.cornerLevel(k) === 0) return;
+        var s = k.size * f, cx = k.key === 'tl' || k.key === 'bl' ? m : m + W - s, cy = k.key === 'tl' || k.key === 'tr' ? m : m + H - s;
+        x.strokeRect(cx, cy, s, s);
+      });
+    }
+    function drawCorners(el, r) {
+      if (!el) return;
+      var rect = r.rect, IW = rect.img.width, d = rect.img.data;
+      el.innerHTML = '';
+      r.corners.forEach(function (k) {
+        var s = k.size, c = document.createElement('canvas'); c.width = s; c.height = s;
+        var x = c.getContext('2d'), id = x.createImageData(s, s);
+        var flipX = !(k.key === 'tl' || k.key === 'bl'), flipY = !(k.key === 'tl' || k.key === 'tr');
+        for (var v = 0; v < s; v++) for (var u = 0; u < s; u++) {
+          var xx = flipX ? rect.m + rect.W - 1 - u : rect.m + u, yy = flipY ? rect.m + rect.H - 1 - v : rect.m + v;
+          var ou = flipX ? s - 1 - u : u, ov = flipY ? s - 1 - v : v; // keep the corner's real orientation
+          var p = (yy * IW + xx) * 4, q = (ov * s + ou) * 4;
+          id.data[q] = d[p]; id.data[q + 1] = d[p + 1]; id.data[q + 2] = d[p + 2]; id.data[q + 3] = 255;
+        }
+        k.cells.forEach(function (cell) {
+          var ou = flipX ? s - 1 - cell[0] : cell[0], ov = flipY ? s - 1 - cell[1] : cell[1], q = (ov * s + ou) * 4;
+          if (cell[2] === 'white') { id.data[q] = 250; id.data[q + 1] = 204; id.data[q + 2] = 21; }
+          else { id.data[q] = 239; id.data[q + 1] = 68; id.data[q + 2] = 68; }
+        });
+        x.putImageData(id, 0, 0);
+        var fig = document.createElement('figure'); c.className = 'corner-zoom'; fig.appendChild(c);
+        var cap = document.createElement('figcaption'), bits = [];
+        if (k.shapeMm2 > 0.01) bits.push(k.shapeMm2.toFixed(2) + ' mm² worn');
+        if (k.whiteMm2 > 0.01) bits.push(k.whiteMm2.toFixed(2) + ' mm² white');
+        cap.innerHTML = '<b>' + esc(k.name) + '</b><br><small>' + esc(G.WEAR[G.cornerLevel(k)]) + (bits.length ? ' (' + bits.join(', ') + ')' : '') + '</small>';
+        fig.appendChild(cap); el.appendChild(fig);
+      });
+    }
+    function drawShine(canvas, r) {
+      if (!canvas) return;
+      var card = toCanvas(V.rectCardRegion(r.rect)), maxW = 360, f = maxW / card.width;
+      canvas.width = maxW; canvas.height = Math.round(card.height * f);
+      var x = canvas.getContext('2d'); x.drawImage(card, 0, 0, canvas.width, canvas.height);
+      var ins = r.surface.inset * canvas.width, iw = canvas.width - 2 * ins, ih = canvas.height - 2 * ins;
+      x.strokeStyle = '#ef4444'; x.lineWidth = 2;
+      r.surface.marks.forEach(function (mk) {
+        x.strokeRect(ins + mk.x0 * iw - 3, ins + mk.y0 * ih - 3, (mk.x1 - mk.x0) * iw + 6, (mk.y1 - mk.y0) * ih + 6);
+      });
+    }
+  }
+
+  window.Grader = { mount: mount };
+})();
