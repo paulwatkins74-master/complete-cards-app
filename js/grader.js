@@ -365,16 +365,25 @@
       return { pct: Math.max(5, Math.min(99, 100 - p)), tips: tips };
     }
 
-    function identify(F) {
-      var cards = S.cardList().filter(function (c) { return c.sig; });
-      if (!cards.length || !F.sigs) return [];
-      return V.identify(F.sigs, cards, 6);
+    function ranked(F) { // every fingerprinted card by closeness to the photo (cached per photo)
+      if (!F._ranked) {
+        var cards = S.cardList().filter(function (c) { return c.sig; });
+        F._ranked = cards.length && F.sigs ? V.identify(F.sigs, cards, 60) : [];
+      }
+      return F._ranked;
     }
+    function identify(F) { return ranked(F).slice(0, 6).map(function (m) { return { card: m.card, distance: m.distance }; }); }
     function F() { return state.front; }
-    // How sure a catalogue match is: how close the fingerprint is, lowered a little by a poor photo.
+    // How sure a picture match is. A phone photo never matches the website's scan exactly (light, angle, colour),
+    // so what shows it's the right card is how far ahead it is of the closest OTHER player.
     function matchConf(m, front) {
-      var base = (1 - m.distance / 0.3) * 100, q = front && front.quality.confidence != null ? front.quality.confidence : 100;
-      return Math.max(1, Math.min(99, Math.round(base * (0.7 + 0.3 * q / 100))));
+      var list = front ? ranked(front) : [], rival = 0.3;
+      for (var i = 0; i < list.length; i++) if (list[i].card.name !== m.card.name) { rival = list[i].distance; break; }
+      var lead = Math.max(0, rival - m.distance);
+      var sep = 1 - Math.exp(-lead / 0.03);                                  // 0.02 ahead -> ~50%, 0.05 -> ~80%, 0.09 -> ~95%
+      var close = Math.max(0, Math.min(1, (0.27 - m.distance) / 0.08));     // no better than a random card -> 0
+      var q = front && front.quality.confidence != null ? front.quality.confidence : 100;
+      return Math.max(1, Math.min(99, Math.round(100 * sep * close * (0.9 + 0.1 * q / 100))));
     }
     function identifyHtml(id, chosen, g) {
       var C = S.COND[g.condition], o = state.ocr, ms = id.matches;
