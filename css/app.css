@@ -462,3 +462,10 @@ details.more-detail .panel { box-shadow: none; border: 1px solid var(--line); ma
 .result .cond { margin: 10px 0 2px; }
 .scan-photos-h { margin-top: 22px; }
 .std { font-size: .85rem; }
+.scan-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.scan-actions .btn { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-height: 54px; padding: 8px 6px; font-weight: 700; line-height: 1.2; }
+.scan-actions .btn small { font-weight: 500; font-size: .72rem; opacity: .9; margin-top: 2px; }
+.scan-actions .btn.on { color: #c0265a; border-color: #c0265a; }
+@media (max-width: 420px) { .scan-actions { grid-template-columns: 1fr; } .scan-actions .btn { flex-direction: row; gap: 6px; min-height: 48px; } }
+.scan-links { margin: 10px 0 0; }
+.scan-links a { font-weight: 600; }

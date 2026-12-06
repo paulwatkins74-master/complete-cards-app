@@ -217,11 +217,24 @@
 
       box.querySelectorAll('[data-std]').forEach(function (b) { b.onclick = function () { setStd(b.dataset.std); renderResult(); }; });
       box.querySelectorAll('[data-pick]').forEach(function (b) { b.onclick = function () { state.pick = +b.dataset.pick; renderResult(); }; });
+      var wish = box.querySelector('#scanWish'), cw = chosen || (id.matches[0] && id.matches[0].card);
+      if (wish && cw) wish.onclick = function () {
+        S.toggleWish(cw.key);
+        var on = !!S.state.wishlist[cw.key];
+        if (window.App && window.App.toast) window.App.toast(on ? 'Added to your wishlist' : 'Removed from your wishlist');
+        wish.classList.toggle('on', on); wish.textContent = '♥ ' + (on ? 'On wishlist' : 'Add to wishlist');
+      };
+      box.querySelectorAll('[data-again]').forEach(function (b) {
+        b.onclick = function () { // start fresh and go straight to the camera
+          mount(root); window.scrollTo(0, 0);
+          var cam = root.querySelector('[data-cam="front"]'); if (cam) cam.click();
+        };
+      });
       var add = box.querySelector('#scanAdd');
       if (add) add.onclick = function () {
         S.addCard(chosen.key, g.condition, 1, 0, 'Scanned: ' + g.name + ' rules ' + g.grade + ' ' + g.label + ' (' + g.areas.map(function (a) { return a.name.toLowerCase() + ' ' + fmt(a.grade); }).join(', ') + ')');
         if (window.App && window.App.toast) window.App.toast('Added to your collection as ' + C.name);
-        add.disabled = true; add.textContent = 'Added ✓';
+        add.disabled = true; add.innerHTML = 'Added to collection ✓';
       };
     }
     function fmt(v) { return v == null ? 'not checked' : v; }
@@ -339,7 +352,8 @@
       var reading = o && o.status === 'running' ? '<p class="small ocr-note"><span class="dot-spin"></span> Reading the name on the card…</p>' : '';
       if (!ms.length) {
         return '<section class="panel id-panel"><div class="id-top"><canvas class="id-thumb" data-thumb></canvas><div><small class="muted">Which card?</small>' +
-          '<h3>Not recognised yet</h3><p class="muted small">' + (o && o.status === 'running' ? 'Reading the name on the card…' : 'Search for it above, then add it with the condition shown below.') + '</p></div></div>' + reading + '</section>';
+          '<h3>Not recognised yet</h3><p class="muted small">' + (o && o.status === 'running' ? 'Reading the name on the card…' : 'Search for it above, then add it with the condition shown below.') + '</p></div></div>' + reading +
+          '<div class="scan-actions"><button class="btn" data-again>📷 Scan another card</button></div></section>';
       }
       var c0 = chosen || ms[0].card, s0 = S.sets()[c0.setKey] || {}, cf = (ms[state.pick] || ms[0]).conf;
       var lead = id.mode === 'name'
@@ -360,9 +374,11 @@
         '<p class="muted small">' + esc(s0.name || '') + ' · #' + esc(c0.no) + '</p>' +
         '<span class="conf-pill ' + confLevel(cf) + '">' + cf + '% sure</span>' +
         '<p class="small muted id-lead">' + esc(lead) + '</p></div></div>' + reading +
-        '<div class="btnrow"><button class="btn primary" id="scanAdd">Add as ' + esc(C.name) + '</button>' +
-        '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.card(c0)) + '">View on Complete Cards ↗</a>' +
-        '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.links.sell()) + '">Sell it ↗</a></div>' +
+        '<div class="scan-actions"><button class="btn primary" id="scanAdd">+ Add to collection<small>as ' + esc(C.name) + '</small></button>' +
+        '<button class="btn' + (S.state.wishlist[c0.key] ? ' on' : '') + '" id="scanWish">♥ ' + (S.state.wishlist[c0.key] ? 'On wishlist' : 'Add to wishlist') + '</button>' +
+        '<button class="btn" data-again>📷 Scan another card</button></div>' +
+        '<p class="small scan-links"><a target="_blank" rel="noopener" href="' + esc(S.links.card(c0)) + '">View on Complete Cards ↗</a> · ' +
+        '<a target="_blank" rel="noopener" href="' + esc(S.links.sell()) + '">Sell it to Complete Cards ↗</a></p>' +
         (c0.price ? '<p class="muted small">Estimated value in this condition: <b>' + money(c0.price * C.factor) + '</b> (Mint ' + money(c0.price) + ')</p>' : '') +
         (ms.length > 1 ? '<details class="alt"' + (alt ? ' open' : '') + '><summary>' + (alt ? 'Pick your version (' + ms.length + ')' : id.weak ? 'Not this card? Other matches (' + (ms.length - 1) + ')' : 'Other versions of this player (' + (ms.length - 1) + ')') + '</summary><div class="matches">' + list + '</div></details>' : '') +
         '</section>';
