@@ -1,5 +1,5 @@
 /* Offline cache for when the app is served from a website. Card images load from completecards.com.au as normal. */
-var CACHE = 'cc-app-v11';
+var CACHE = 'cc-app-v12';
 var FILES = ['./', 'index.html', 'css/app.css', 'js/store.js', 'js/vision.js', 'js/standards.js', 'js/camera.js', 'js/grader.js', 'js/app.js', 'data/catalog.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/favicon.png', 'img/logo.png', 'img/watermark.png', 'img/feature-1.jpg', 'img/feature-2.jpg', 'img/feature-3.jpg'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); })); self.skipWaiting(); });

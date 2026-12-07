@@ -241,34 +241,10 @@
         toSite('collection', chosen, true, add, 'Added to your collection as ' + C.name);
       };
     }
-    // Also save to the customer's Complete Cards account (only when the app runs on completecards.com.au).
+    // The customer's Complete Cards account is updated by js/site.js (it watches every add); off the site just confirm.
     function toSite(kind, card, on, btn, done) {
-      var note = root.querySelector('[data-sitenote]'), Site = window.Site, toast = window.App && window.App.toast;
-      function show(html) { if (note) { note.hidden = !html; note.innerHTML = html || ''; } }
-      if (!Site || !Site.onSite()) { if (toast) toast(done); return; }
-      var label = kind === 'collection' ? 'collection' : 'wishlist';
-      show('<p class="small muted"><span class="dot-spin"></span> Saving to your Complete Cards ' + label + '…</p>');
-      Site.save(kind, card, on).then(function (r) {
-        if (r.saved) {
-          show('<p class="small ok-note">✓ ' + (kind === 'wishlist' && !on ? 'Removed from' : 'Saved to') + ' your ' + label + ' on completecards.com.au</p>');
-          if (toast) toast(done + ' on Complete Cards');
-          return;
-        }
-        if (r.reason === 'signed-out') {
-          show('<p class="small"><b>Sign in to save this to your Complete Cards account.</b> It\'s saved on this device for now.</p>' +
-            '<div class="btnrow"><a class="btn primary" href="' + esc(Site.loginUrl()) + '" target="_blank" rel="noopener">Sign in ↗</a>' +
-            '<button class="btn" data-retry-site>I\'ve signed in, save it</button></div>');
-        } else show('');
-        wireRetry();
-      }).catch(function (e) {
-        show('<p class="small bad">Couldn\'t save to your Complete Cards account: ' + esc((e && e.message) || e) + '. It\'s saved on this device.</p>' +
-          '<div class="btnrow"><button class="btn" data-retry-site>Try again</button></div>');
-        wireRetry();
-      });
-      function wireRetry() {
-        var b = note && note.querySelector('[data-retry-site]');
-        if (b) b.onclick = function () { toSite(kind, card, on, btn, done); };
-      }
+      var Site = window.Site, toast = window.App && window.App.toast;
+      if ((!Site || !Site.onSite()) && toast) toast(done);
     }
     function fmt(v) { return v == null ? 'not checked' : v; }
     // Read the printed name when the picture match is weak (or the card has no picture on the website).
