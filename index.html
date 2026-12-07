@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="css/app.css?v=17">
+<link rel="stylesheet" href="css/app.css?v=18">
 </head>
 <body>
 <div id="splash" class="splash" aria-hidden="true"><img src="img/logo.png" alt=""><p>Collect · Complete · Enjoy</p></div>
@@ -27,11 +27,9 @@
 <nav class="tabs" id="tabs" aria-label="Main">
   <a href="#/" data-tab="home"><span class="ic">⌂</span><span>Home</span></a>
   <a href="#/browse" data-tab="browse"><span class="ic">▦</span><span>Browse</span></a>
-  <a href="#/collection" data-tab="collection"><span class="ic">◆</span><span>Collection</span></a>
-  <a href="#/sets" data-tab="sets"><span class="ic">▤</span><span>Sets</span></a>
-  <a href="#/wishlist" data-tab="wishlist"><span class="ic">♥</span><span>Wishlist</span></a>
   <a href="#/grade" data-tab="grade"><span class="ic">◎</span><span>Scan</span></a>
-  <a href="#/sell" data-tab="sell"><span class="ic">$</span><span>Sell</span></a>
+  <a href="#/collection" data-tab="collection"><span class="ic">◆<i class="tab-n" data-count="collection" hidden></i></span><span>Collection</span></a>
+  <a href="#/wishlist" data-tab="wishlist"><span class="ic">♥<i class="tab-n" data-count="wishlist" hidden></i></span><span>Wishlist</span></a>
   <a href="#/settings" data-tab="settings"><span class="ic">⚙</span><span>More</span></a>
 </nav>
 
@@ -41,15 +39,15 @@
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <!-- Catalogue first (plain script so the app also opens straight from a folder), then the app. -->
-<script src="data/catalog.js?v=17"></script>
-<script src="js/store.js?v=17"></script>
-<script src="js/vision.js?v=17"></script>
-<script src="js/standards.js?v=17"></script>
-<script src="js/camera.js?v=17"></script>
-<script src="js/ocr.js?v=17"></script>
-<script src="js/embed.js?v=17"></script>
-<script src="js/site.js?v=17"></script>
-<script src="js/grader.js?v=17"></script>
-<script src="js/app.js?v=17"></script>
+<script src="data/catalog.js?v=18"></script>
+<script src="js/store.js?v=18"></script>
+<script src="js/vision.js?v=18"></script>
+<script src="js/standards.js?v=18"></script>
+<script src="js/camera.js?v=18"></script>
+<script src="js/ocr.js?v=18"></script>
+<script src="js/embed.js?v=18"></script>
+<script src="js/site.js?v=18"></script>
+<script src="js/grader.js?v=18"></script>
+<script src="js/app.js?v=18"></script>
 </body>
 </html>

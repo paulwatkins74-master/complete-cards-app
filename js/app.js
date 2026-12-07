@@ -62,6 +62,46 @@
       '<div class="spark-axis"><span>' + esc(series[0].date) + '</span><span>' + esc(series[series.length - 1].date) + '</span></div>';
   }
 
+  // Set names without the part every set of that sport and year shares ("2026 NRL Select League Heroes - Base" -> "Base")
+  var prefixCache = {};
+  function setPrefix(sport, year) {
+    var k = sport + '/' + year;
+    if (prefixCache[k] == null) {
+      var names = S.setList().filter(function (x) { return x.sport === sport && x.year === year; }).map(function (x) { return x.name; }), pre = names[0] || '';
+      names.forEach(function (n) { while (pre && n.indexOf(pre) !== 0) pre = pre.slice(0, -1); });
+      pre = names.length > 1 ? pre.replace(/[^\s-]*$/, '') : ''; // whole words only
+      prefixCache[k] = pre;
+    }
+    return prefixCache[k];
+  }
+  function shortSet(s) {
+    if (!s) return '';
+    var pre = setPrefix(s.sport, s.year), rest = pre && s.name.indexOf(pre) === 0 ? s.name.slice(pre.length).replace(/^[\s-]+/, '') : '';
+    return rest || s.name;
+  }
+  function familyName(s) { var pre = setPrefix(s.sport, s.year).replace(/[\s-]+$/, ''); return pre || (s.year + ' ' + sportName(s.sport)); }
+  // a compact card row (collection and wishlist): picture, name, set and number, then the row's own controls
+  function cardRow(c, right, extra) {
+    var s = S.sets()[c.setKey];
+    return '<div class="crow" data-card="' + esc(c.key) + '"><a href="#/card/' + esc(c.sport) + '/' + esc(c.id) + '">' + imgTag(c, 'small', 'mini') + '</a>' +
+      '<div class="crow-main"><a class="crow-name" href="#/card/' + esc(c.sport) + '/' + esc(c.id) + '">' + esc(c.name) + '</a>' +
+      '<small class="muted ellipsis">' + esc(shortSet(s)) + ' · #' + esc(c.no) + '</small>' + (extra || '') + '</div>' +
+      '<div class="crow-side">' + right + '</div></div>';
+  }
+  // long lists of tiles show 40 at a time
+  var pageLimit = 40;
+  function pagedTiles(list) {
+    return '<div class="tiles">' + list.slice(0, pageLimit).map(tile).join('') + '</div>' +
+      (list.length > pageLimit ? '<div class="more-row"><button class="btn" data-more>Show more (' + (list.length - pageLimit) + ' left)</button></div>' : '');
+  }
+  function counts() {
+    var t = S.totals(), w = Object.keys(S.state.wishlist).filter(function (k) { return S.cards()[k]; }).length;
+    [['collection', t.count], ['wishlist', w]].forEach(function (x) {
+      var el = document.querySelector('[data-count="' + x[0] + '"]'); if (!el) return;
+      el.hidden = !x[1]; el.textContent = x[1] > 99 ? '99+' : x[1];
+    });
+  }
+
   // ---------- card tile ----------
   function tile(card) {
     var owned = S.ownedQty(card.key), wished = !!S.state.wishlist[card.key];
@@ -125,37 +165,33 @@
 
   // ---------- views ----------
   function home() {
-    var t = S.totals(), ch = S.dailyChange(), info = S.catalogInfo();
+    var t = S.totals();
     var started = S.setsStarted().map(function (s) { return { s: s, p: S.setProgress(s.key) }; })
-      .sort(function (a, b) { return b.p.pct - a.p.pct; }).slice(0, 4);
+      .sort(function (a, b) { return b.p.pct - a.p.pct; }).slice(0, 3);
     var recent = S.collectionItems().filter(function (i) { return i.card; })
-      .sort(function (a, b) { return b.h.added - a.h.added; }).slice(0, 8);
-    var wishIn = Object.keys(S.state.wishlist).map(function (k) { return S.cards()[k]; })
-      .filter(function (c) { return c && c.stock === 'in'; });
+      .sort(function (a, b) { return b.h.added - a.h.added; }).slice(0, 6);
+    var wl = Object.keys(S.state.wishlist).map(function (k) { return S.cards()[k]; }).filter(Boolean);
+    var wishIn = wl.filter(function (c) { return c.stock === 'in'; });
     var feat = S.sets()['nrl/2026/2026-nrl-select-league-heroes-golden-treasure'];
     return '<a class="scan-cta" href="#/grade"><span class="scan-cta-ic">◎</span><span><b>Scan a card</b><small>Take a photo to identify it and grade its condition</small></span><span class="scan-cta-go">›</span></a>' +
-      '<section class="hero">' +
-      '<div><small>Collection value</small><div class="big">' + money(t.value) + '</div>' +
-      (ch ? '<div class="' + (ch.amount >= 0 ? 'up' : 'down') + '">' + signed(ch.amount) + ' since ' + esc(ch.since) + '</div>' : '<div class="muted small">' + t.count + ' cards · ' + t.unique + ' different</div>') +
-      '</div>' + '<div class="hero-chart">' + sparkline(S.historySeries()) + '</div></section>' +
+      '<div class="mine">' +
+      '<a class="mine-box" href="#/collection"><small>My collection</small><b>' + t.count + ' card' + (t.count === 1 ? '' : 's') + '</b><span>' + money(t.value) + ' value</span></a>' +
+      '<a class="mine-box wish" href="#/wishlist"><small>My wishlist</small><b>' + wl.length + ' card' + (wl.length === 1 ? '' : 's') + '</b><span>' + (wl.length ? wishIn.length + ' in stock now' : 'Tap ♥ on a card') + '</span></a></div>' +
+      (recent.length ? '<h2 class="sec">Recently added <a href="#/collection" class="more">See all</a></h2><div class="hscroll">' + recent.map(function (i) {
+        var c = i.card; return '<a class="hcard" href="#/card/' + esc(c.sport) + '/' + esc(c.id) + '">' + imgTag(c, 'small') + '<small>' + esc(c.name) + '</small></a>';
+      }).join('') + '</div>' : '') +
+      (started.length ? '<h2 class="sec">Your sets <a href="#/collection/sets" class="more">All sets</a></h2><div class="setgrid">' + started.map(setCard).join('') + '</div>' : '') +
       (feat ? '<section class="feature"><div class="feature-text"><small class="eyebrow">New release</small><h2>2026 NRL<br><span>League Heroes</span></h2><p>Golden Treasure: ' + feat.total + ' gold parallels numbered to 80.</p>' +
         '<div class="btnrow"><a class="btn primary" href="#/set/' + esc(feat.sport) + '/' + esc(feat.year) + '/' + esc(feat.slug) + '">Track the set</a>' + cc(S.links.set(feat), 'Shop now', 'btn ghost') + '</div></div>' +
         '<div class="feature-cards" aria-hidden="true"><img src="img/feature-1.jpg" alt=""><img src="img/feature-2.jpg" alt=""><img src="img/feature-3.jpg" alt=""></div></section>' : '') +
-      (info.sample ? '<div class="notice">Test catalogue: ' + info.cards.toLocaleString() + ' cards from ' + info.sets + ' ' + esc(info.label || 'sample') + ' sets. <a href="#/settings">Load the full catalogue</a>.</div>' : '') +
-      (wishIn.length ? '<div class="notice ok">' + wishIn.length + ' card' + (wishIn.length > 1 ? 's' : '') + ' on your wishlist ' + (wishIn.length > 1 ? 'are' : 'is') + ' in stock at Complete Cards. <a href="#/wishlist">See them</a>.</div>' : '') +
-      '<h2 class="sec">Your sets <a href="#/sets" class="more">All sets</a></h2>' +
-      (started.length ? '<div class="setgrid">' + started.map(setCard).join('') + '</div>'
-        : '<div class="empty">Start a set by opening it in <a href="#/browse">Browse</a> and ticking off the cards you have.</div>') +
-      '<h2 class="sec">Recently added <a href="#/collection" class="more">Collection</a></h2>' +
-      (recent.length ? '<div class="tiles">' + recent.map(function (i) { return tile(i.card); }).join('') + '</div>'
-        : '<div class="empty">Nothing yet. Search for a card above or <a href="#/browse">browse the catalogue</a>.</div>');
+      (!recent.length ? '<div class="empty">Nothing in your collection yet. Scan a card, search above or <a href="#/browse">browse the catalogue</a>.</div>' : '');
   }
 
   function setCard(x) {
     var s = x.s, p = x.p;
     return '<a class="setcard" href="#/set/' + esc(s.sport) + '/' + esc(s.year) + '/' + esc(s.slug) + '">' +
       (s.thumb ? '<img src="' + esc(S.img(s.sport, s.thumb)) + '" alt="" loading="lazy">' : '<div class="noimg">No image</div>') +
-      '<div><b>' + esc(s.name) + '</b><small class="muted">' + p.owned + ' of ' + p.total + ' owned · ' + Math.round(p.pct * 100) + '%</small>' + progressBar(p) + '</div></a>';
+      '<div><b>' + esc(shortSet(s)) + '</b><small class="muted">' + p.owned + ' of ' + p.total + ' owned · ' + Math.round(p.pct * 100) + '%</small>' + progressBar(p) + '</div></a>';
   }
 
   function browse(parts) {
@@ -182,7 +218,7 @@
     return crumbs([['Browse', '#/browse'], [sportName(sport), '#/browse/' + sport], [year]]) +
       '<div class="sethead"><h1>' + esc(sportName(sport)) + ' ' + esc(year) + '</h1><div class="btnrow">' + cc(S.links.year(sport, year), 'Shop ' + esc(year) + ' on Complete Cards') + '</div></div>' +
       Object.keys(releases).map(function (r) {
-        return '<h2 class="sec">' + esc(r) + '</h2><div class="setgrid">' + releases[r].map(function (s) { return setCard({ s: s, p: S.setProgress(s.key) }); }).join('') + '</div>';
+        return '<h2 class="sec">' + esc(familyName(releases[r][0]) || r) + '</h2><div class="setgrid">' + releases[r].map(function (s) { return setCard({ s: s, p: S.setProgress(s.key) }); }).join('') + '</div>';
       }).join('');
   }
 
@@ -190,7 +226,7 @@
     return '<nav class="crumbs">' + list.map(function (c) { return c[1] ? '<a href="' + esc(c[1]) + '">' + esc(c[0]) + '</a>' : '<span>' + esc(c[0]) + '</span>'; }).join(' › ') + '</nav>';
   }
 
-  var setFilter = 'all', setLayout = 'grid';
+  var setFilter = 'all', setLayout = null;
   function setView(parts) {
     var key = parts[1] + '/' + parts[2] + '/' + parts[3];
     var s = S.sets()[key];
@@ -201,31 +237,32 @@
       return setFilter === 'all' || (setFilter === 'owned' && o) || (setFilter === 'missing' && !o) || (setFilter === 'instock' && !o && c.stock === 'in');
     });
     var fav = !!S.state.favourites[key];
-    var body;
-    if (setLayout === 'list') {
-      body = '<div class="table-wrap"><table class="ctable"><thead><tr><th>Have</th><th>No.</th><th>Name</th><th>Team</th><th>Price</th><th>Stock</th><th></th></tr></thead><tbody>' +
-        shown.map(function (c) {
+    var body, layout = setLayout || (all.length > 40 ? 'list' : 'grid'); // big sets open as a checklist
+    if (layout === 'list') {
+      body = '<div class="table-wrap"><table class="ctable"><thead><tr><th>Have</th><th>No.</th><th>Name</th><th class="hide-sm">Team</th><th>Price</th><th class="hide-sm">Stock</th><th></th></tr></thead><tbody>' +
+        shown.slice(0, pageLimit + 20).map(function (c) {
           var q = S.ownedQty(c.key);
           return '<tr data-card="' + esc(c.key) + '" class="' + (q ? 'owned' : '') + '"><td><div class="stepper"><button data-act="minus" aria-label="Remove one">−</button><span>' + q + '</span><button data-act="plus" aria-label="Add one">+</button></div></td>' +
-            '<td>' + esc(c.no) + '</td><td><a href="#/card/' + esc(c.sport) + '/' + esc(c.id) + '">' + esc(c.name) + '</a></td><td>' + esc(c.team) + '</td><td>' + money(c.price) + '</td>' +
-            '<td>' + (c.stock === 'in' ? '<span class="pill ok">In</span>' : '<span class="pill">Out</span>') + '</td>' +
+            '<td>' + esc(c.no) + '</td><td><a href="#/card/' + esc(c.sport) + '/' + esc(c.id) + '">' + esc(c.name) + '</a></td><td class="hide-sm">' + esc(c.team) + '</td><td>' + money(c.price) + '</td>' +
+            '<td class="hide-sm">' + (c.stock === 'in' ? '<span class="pill ok">In</span>' : '<span class="pill">Out</span>') + '</td>' +
             '<td class="nowrap"><button class="btn sm icon' + (S.state.wishlist[c.key] ? ' on' : '') + '" data-act="wish" aria-label="Wishlist">♥</button> ' +
             cc(S.links.card(c), c.stock === 'in' ? 'Buy' : 'View', 'btn sm' + (c.stock === 'in' ? ' buy' : '')) + '</td></tr>';
-        }).join('') + '</tbody></table></div>';
+        }).join('') + '</tbody></table></div>' +
+        (shown.length > pageLimit + 20 ? '<div class="more-row"><button class="btn" data-more>Show more (' + (shown.length - pageLimit - 20) + ' left)</button></div>' : '');
     } else {
-      body = '<div class="tiles">' + shown.map(tile).join('') + '</div>';
+      body = pagedTiles(shown);
     }
-    return crumbs([['Browse', '#/browse'], [sportName(s.sport), '#/browse/' + s.sport], [s.year, '#/browse/' + s.sport + '/' + s.year], [s.name]]) +
-      '<div class="sethead"><div><h1>' + esc(s.name) + '</h1>' +
-      '<p class="muted">' + p.owned + ' of ' + p.total + ' owned' + (p.listed < p.total ? ' (' + p.listed + ' listed in this catalogue)' : '') + ' · Missing cards cost about ' + money(p.missingValue) + ' · ' + p.missingInStock + ' missing cards in stock</p>' +
+    return crumbs([['Browse', '#/browse'], [sportName(s.sport), '#/browse/' + s.sport], [s.year, '#/browse/' + s.sport + '/' + s.year], [shortSet(s)]]) +
+      '<div class="sethead"><div><small class="muted">' + esc(familyName(s)) + '</small><h1>' + esc(shortSet(s)) + '</h1>' +
+      '<p class="muted">' + p.owned + ' of ' + p.total + ' owned · ' + p.missingInStock + ' missing in stock (about ' + money(p.missingValue) + ')</p>' +
       progressBar(p) + '</div>' +
       '<div class="btnrow"><button class="btn' + (fav ? ' on' : '') + '" id="favSet">' + (fav ? '★ Tracking' : '☆ Track this set') + '</button>' +
       '<button class="btn" id="copyMissing">Copy missing list</button>' +
-      cc(S.links.set(s), 'Buy missing cards on Complete Cards', 'btn primary') + '</div></div>' +
-      '<div class="toolbar"><div class="seg">' + [['all', 'All'], ['owned', 'Owned'], ['missing', 'Missing'], ['instock', 'Missing & in stock']].map(function (f) {
+      cc(S.links.set(s), 'Buy missing cards', 'btn primary') + '</div></div>' +
+      '<div class="toolbar"><div class="seg">' + [['all', 'All'], ['owned', 'Have'], ['missing', 'Need'], ['instock', 'Need · in stock']].map(function (f) {
         return '<button data-filter="' + f[0] + '" class="' + (setFilter === f[0] ? 'on' : '') + '">' + f[1] + '</button>';
       }).join('') + '</div><div class="seg">' + [['grid', 'Grid'], ['list', 'Checklist']].map(function (f) {
-        return '<button data-layout="' + f[0] + '" class="' + (setLayout === f[0] ? 'on' : '') + '">' + f[1] + '</button>';
+        return '<button data-layout="' + f[0] + '" class="' + (layout === f[0] ? 'on' : '') + '">' + f[1] + '</button>';
       }).join('') + '</div></div>' +
       (shown.length ? body : '<div class="empty">No cards match this filter.</div>');
   }
@@ -255,7 +292,7 @@
     if (!c) return '<div class="empty">That card isn\'t in the catalogue on this device.</div>';
     var s = S.sets()[c.setKey], hs = S.holdings(key);
     var back = c.back ? S.img(c.sport, c.back, 'large') : '';
-    return crumbs([['Browse', '#/browse'], [sportName(c.sport), '#/browse/' + c.sport], [c.year, '#/browse/' + c.sport + '/' + c.year], [s.name, '#/set/' + s.sport + '/' + s.year + '/' + s.slug], ['#' + c.no]]) +
+    return crumbs([['Browse', '#/browse'], [sportName(c.sport), '#/browse/' + c.sport], [c.year, '#/browse/' + c.sport + '/' + c.year], [shortSet(s), '#/set/' + s.sport + '/' + s.year + '/' + s.slug], ['#' + c.no]]) +
       '<div class="carddetail"><div class="pics">' + imgTag(c, 'large', 'bigimg') + (back ? '<img class="bigimg" src="' + esc(back) + '" alt="Back of card" loading="lazy">' : '') + '</div>' +
       '<div class="info"><h1>' + esc(c.name) + '</h1><p class="muted">' + esc(c.team) + ' · ' + esc(s.name) + ' · #' + esc(c.no) + '</p>' +
       '<div class="pricebox"><div><small>Complete Cards price</small><b>' + (c.price ? money(c.price) : 'Not priced yet') + '</b></div><div>' +
@@ -283,6 +320,12 @@
   }
 
   var colSort = 'value', colQuery = '';
+  function myTabs(on) {
+    var t = S.totals(), w = Object.keys(S.state.wishlist).filter(function (k) { return S.cards()[k]; }).length, sets = S.setsStarted().length;
+    return '<div class="seg mytabs">' + [['collection', 'Collection', t.count], ['collection/sets', 'Sets', sets], ['wishlist', 'Wishlist', w]].map(function (x) {
+      return '<a href="#/' + x[0] + '" class="' + (on === x[0] ? 'on' : '') + '">' + x[1] + ' <span class="n">' + x[2] + '</span></a>';
+    }).join('') + '</div>';
+  }
   function collection() {
     var t = S.totals(), ch = S.dailyChange();
     var items = S.collectionItems().filter(function (i) {
@@ -295,36 +338,31 @@
       if (colSort === 'set') return ((a.card || {}).setKey || '').localeCompare((b.card || {}).setKey || '') || String((a.card || {}).no).localeCompare(String((b.card || {}).no), undefined, { numeric: true });
       return 0;
     });
-    var gain = t.paid ? t.value - t.paid : null;
-    return '<h1>Collection</h1>' +
-      '<div class="stats"><div><small>Estimated value</small><b>' + money(t.value) + '</b></div>' +
-      '<div><small>Change</small><b class="' + (ch && ch.amount < 0 ? 'down' : 'up') + '">' + (ch ? signed(ch.amount) : '—') + '</b></div>' +
-      '<div><small>Cards</small><b>' + t.count + '</b></div>' +
-      '<div><small>Paid</small><b>' + (t.paid ? money(t.paid) : '—') + '</b></div>' +
-      '<div><small>Gain</small><b class="' + (gain != null && gain < 0 ? 'down' : 'up') + '">' + (gain != null ? signed(gain) : '—') + '</b></div></div>' +
-      '<div class="panel">' + sparkline(S.historySeries(), 600, 90) + '</div>' +
-      '<div class="toolbar"><input id="colQ" type="search" placeholder="Filter your collection" value="' + esc(colQuery) + '">' +
-      '<select id="colSort">' + [['value', 'Highest value'], ['recent', 'Recently added'], ['name', 'Name'], ['set', 'Set & number']].map(function (o) {
+    var gain = t.paid ? t.value - t.paid : null, hist = S.historySeries();
+    return '<h1>My cards</h1>' + myTabs('collection') +
+      '<div class="sumline"><div><small>Value</small><b>' + money(t.value) + '</b></div><div><small>Cards</small><b>' + t.count + '</b></div>' +
+      (ch ? '<div><small>Change</small><b class="' + (ch.amount < 0 ? 'down' : 'up') + '">' + signed(ch.amount) + '</b></div>' : '') +
+      (gain != null ? '<div><small>Gain</small><b class="' + (gain < 0 ? 'down' : 'up') + '">' + signed(gain) + '</b></div>' : '') + '</div>' +
+      (hist.length >= 2 ? '<div class="panel">' + sparkline(hist, 600, 70) + '</div>' : '') +
+      (t.count ? '<div class="toolbar"><input id="colQ" type="search" placeholder="Filter" value="' + esc(colQuery) + '">' +
+      '<select id="colSort" aria-label="Sort">' + [['value', 'Highest value'], ['recent', 'Recently added'], ['name', 'Name'], ['set', 'Set & number']].map(function (o) {
         return '<option value="' + o[0] + '"' + (colSort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
-      }).join('') + '</select>' +
-      '<button class="btn" id="colCsv">Export CSV</button>' + cc(S.links.sell(), 'Sell cards to Complete Cards') + '</div>' +
-      (items.length ? '<div class="table-wrap"><table class="ctable stack"><thead><tr><th></th><th>Card</th><th>Condition</th><th>Qty</th><th>Value</th><th></th></tr></thead><tbody>' +
+      }).join('') + '</select><a class="btn" href="#/sell">Sell</a></div>' : '') +
+      (items.length ? '<div class="crows">' +
         items.map(function (i) {
           var c = i.card;
-          if (!c) return '<tr><td></td><td colspan="5" class="muted">A card that\'s no longer in the catalogue (' + esc(i.key) + ')</td></tr>';
-          var s = S.sets()[c.setKey];
-          return '<tr><td>' + imgTag(c, 'small', 'mini') + '</td><td><a href="#/card/' + esc(c.sport) + '/' + esc(c.id) + '"><b>' + esc(c.name) + '</b></a><br><small class="muted">' + esc(s.name) + ' · #' + esc(c.no) + '</small></td>' +
-            '<td><select data-cond="' + esc(i.key) + '" data-i="' + i.index + '">' + S.CONDITIONS.map(function (k) { return '<option value="' + k.id + '"' + (k.id === i.h.cond ? ' selected' : '') + '>' + esc(k.name) + '</option>'; }).join('') + '</select></td>' +
-            '<td><input class="qty" type="number" min="0" value="' + i.h.qty + '" data-qty="' + esc(i.key) + '" data-i="' + i.index + '"></td>' +
-            '<td>' + money(i.value) + '</td><td class="nowrap">' + cc(S.links.card(c), 'View', 'btn sm') + ' <button class="btn sm" data-rm="' + esc(i.key) + '" data-i="' + i.index + '">Remove</button></td></tr>';
-        }).join('') + '</tbody></table></div>'
-        : '<div class="empty">' + (colQuery ? 'No cards match.' : 'Your collection is empty. Add cards from <a href="#/browse">Browse</a> or search.') + '</div>');
+          if (!c) return '<p class="muted small">A card that\'s no longer in the catalogue (' + esc(i.key) + ')</p>';
+          return cardRow(c, '<b>' + money(i.value) + '</b><button class="btn sm icon" data-rm="' + esc(i.key) + '" data-i="' + i.index + '" aria-label="Remove" title="Remove">✕</button>',
+            '<span class="crow-ctl"><select data-cond="' + esc(i.key) + '" data-i="' + i.index + '" aria-label="Condition">' + S.CONDITIONS.map(function (k) { return '<option value="' + k.id + '"' + (k.id === i.h.cond ? ' selected' : '') + '>' + esc(k.name) + '</option>'; }).join('') + '</select>' +
+            '<input class="qty" type="number" min="0" value="' + i.h.qty + '" data-qty="' + esc(i.key) + '" data-i="' + i.index + '" aria-label="Quantity"></span>');
+        }).join('') + '</div>'
+        : '<div class="empty">' + (colQuery ? 'No cards match.' : 'No cards yet. <a href="#/grade">Scan a card</a>, search above or <a href="#/browse">browse</a> and tap + Add.') + '</div>');
   }
   function bindCollection() {
     var q = view.querySelector('#colQ');
-    q.oninput = function () { colQuery = q.value; var pos = q.selectionStart; render(); var n = view.querySelector('#colQ'); n.focus(); n.setSelectionRange(pos, pos); };
+    if (q) q.oninput = function () { colQuery = q.value; var pos = q.selectionStart; render(); var n = view.querySelector('#colQ'); n.focus(); n.setSelectionRange(pos, pos); };
+    if (!q) return;
     view.querySelector('#colSort').onchange = function (e) { colSort = e.target.value; render(); };
-    view.querySelector('#colCsv').onclick = function () { download('my-card-collection.csv', S.collectionCsv(), 'text/csv'); };
     function edit(key, i, fn) { var l = S.holdings(key).map(function (h) { return Object.assign({}, h); }); fn(l[i]); S.setHoldings(key, l); render(); }
     view.querySelectorAll('[data-cond]').forEach(function (el) { el.onchange = function () { edit(el.dataset.cond, +el.dataset.i, function (h) { h.cond = el.value; }); }; });
     view.querySelectorAll('[data-qty]').forEach(function (el) { el.onchange = function () { edit(el.dataset.qty, +el.dataset.i, function (h) { h.qty = Math.max(0, Math.floor(+el.value || 0)); }); }; });
@@ -335,7 +373,7 @@
     var list = S.setsStarted().map(function (s) { return { s: s, p: S.setProgress(s.key) }; })
       .sort(function (a, b) { return b.p.pct - a.p.pct || a.s.name.localeCompare(b.s.name); });
     var done = list.filter(function (x) { return x.p.owned >= x.p.total && x.p.total; }).length;
-    return '<h1>Set tracker</h1><p class="muted">' + list.length + ' sets started · ' + done + ' complete</p>' +
+    return '<h1>My cards</h1>' + myTabs('collection/sets') + '<p class="muted">' + list.length + ' sets started · ' + done + ' complete</p>' +
       (list.length ? '<div class="setgrid">' + list.map(setCard).join('') + '</div>'
         : '<div class="empty">Open any set in <a href="#/browse">Browse</a> and tap "Track this set" or add a card from it.</div>');
   }
@@ -346,15 +384,20 @@
       .sort(function (a, b) { return (b.stock === 'in') - (a.stock === 'in') || b.price - a.price; });
     var total = list.reduce(function (n, c) { return n + c.price; }, 0);
     var inStock = list.filter(function (c) { return c.stock === 'in'; }).length;
-    return '<h1>Wishlist</h1><p class="muted">' + list.length + ' cards · ' + inStock + ' in stock now · ' + money(total) + ' to buy them all</p>' +
-      (list.length ? '<div class="btnrow"><button class="btn" id="copyWish">Copy list</button>' + cc(S.links.shop(), 'Shop on Complete Cards', 'btn primary') + '</div><div class="tiles">' + list.map(tile).join('') + '</div>'
+    return '<h1>My cards</h1>' + myTabs('wishlist') +
+      (list.length ? '<p class="muted">' + list.length + ' cards · ' + inStock + ' in stock now · ' + money(total) + ' for all</p>' +
+        '<div class="crows">' + list.map(function (c) {
+          return cardRow(c, '<b>' + (c.price ? money(c.price) : '—') + '</b>' + cc(S.links.card(c), c.stock === 'in' ? 'Buy' : 'View', 'btn sm' + (c.stock === 'in' ? ' buy' : '')) +
+            '<button class="btn sm icon on" data-act="wish" aria-label="Remove from wishlist" title="Remove from wishlist">♥</button>',
+            c.stock === 'in' ? '<span class="pill ok">In stock</span>' : '<span class="pill">Out of stock</span>');
+        }).join('') + '</div><div class="btnrow"><button class="btn" id="copyWish">Copy list</button>' + cc(S.links.shop(), 'Shop on Complete Cards', 'btn primary') + '</div>'
         : '<div class="empty">Tap ♥ on any card to add it here. Cards that come into stock at Complete Cards move to the top.</div>');
   }
 
   function search(q) {
     var res = S.search(q, 300);
     return '<h1>Results for “' + esc(q) + '”</h1><p class="muted">' + (res.length >= 300 ? 'Showing the first 300 matches' : res.length + ' cards') + '</p>' +
-      (res.length ? '<div class="tiles">' + res.map(tile).join('') + '</div>' : '<div class="empty">No cards match in this app\'s catalogue. Try a surname, a team or a set name, or ' + cc(S.links.shop(), 'browse Complete Cards', '') + '.</div>');
+      (res.length ? pagedTiles(res) : '<div class="empty">No cards match in this app\'s catalogue. Try a surname, a team or a set name, or ' + cc(S.links.shop(), 'browse Complete Cards', '') + '.</div>');
   }
 
   function grade() {
@@ -367,15 +410,15 @@
     var items = S.collectionItems().filter(function (i) { return i.card; }).sort(function (a, b) { return b.value - a.value; });
     var sel = items.filter(function (i) { return sellPick[i.key + '|' + i.index]; });
     var value = sel.reduce(function (n, i) { return n + i.card.price * S.COND[i.h.cond].factor * sellPick[i.key + '|' + i.index]; }, 0);
-    return '<h1>Sell to Complete Cards</h1><p class="muted">Pick cards from your collection to build a sell list, then send it to Complete Cards through their Sell Your Cards page. The offer shown is only a guide. Complete Cards confirms the real offer.</p>' +
+    return '<h1>Sell to Complete Cards</h1><p class="muted">Tick the cards to sell, then send the list on the Sell Your Cards page. The offer is a guide; Complete Cards confirms it.</p>' +
       '<div class="stats"><div><small>Cards picked</small><b>' + sel.reduce(function (n, i) { return n + sellPick[i.key + '|' + i.index]; }, 0) + '</b></div><div><small>Their value</small><b>' + money(value) + '</b></div>' +
       '<div><small>Guide offer at ' + Math.round(rate * 100) + '%</small><b>' + money(value * rate) + '</b></div></div>' +
       '<div class="btnrow"><button class="btn" id="sAll">Pick all</button><button class="btn" id="sNone">Clear</button><button class="btn" id="sCopy"' + (sel.length ? '' : ' disabled') + '>Copy sell list</button><button class="btn" id="sCsv"' + (sel.length ? '' : ' disabled') + '>Download CSV</button>' +
-      cc(S.links.sell(), 'Open Sell Your Cards on Complete Cards', 'btn primary') + cc(S.links.contact(), 'Contact Complete Cards') + '</div>' +
-      (items.length ? '<div class="table-wrap"><table class="ctable"><thead><tr><th>Sell</th><th>Card</th><th>Condition</th><th>Have</th><th>Qty to sell</th><th>Value each</th></tr></thead><tbody>' + items.map(function (i) {
+      cc(S.links.sell(), 'Sell Your Cards page', 'btn primary') + '</div>' +
+      (items.length ? '<div class="table-wrap"><table class="ctable"><thead><tr><th>Sell</th><th>Card</th><th class="hide-sm">Condition</th><th class="hide-sm">Have</th><th>Qty</th><th>Each</th></tr></thead><tbody>' + items.map(function (i) {
         var id = i.key + '|' + i.index, q = sellPick[id] || 0, s = S.sets()[i.card.setKey];
         return '<tr class="' + (q ? 'owned' : '') + '"><td><input type="checkbox" data-pick="' + esc(id) + '" data-max="' + i.h.qty + '"' + (q ? ' checked' : '') + ' aria-label="Pick"></td>' +
-          '<td><b>' + esc(i.card.name) + '</b><br><small class="muted">' + esc(s.name) + ' · #' + esc(i.card.no) + '</small></td><td>' + esc(S.COND[i.h.cond].name) + '</td><td>' + i.h.qty + '</td>' +
+          '<td><b>' + esc(i.card.name) + '</b><br><small class="muted">' + esc(shortSet(s)) + ' · #' + esc(i.card.no) + '</small></td><td class="hide-sm">' + esc(S.COND[i.h.cond].name) + '</td><td class="hide-sm">' + i.h.qty + '</td>' +
           '<td><input class="qty" type="number" min="0" max="' + i.h.qty + '" value="' + q + '" data-sq="' + esc(id) + '"></td><td>' + money(i.card.price * S.COND[i.h.cond].factor) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="empty">Your collection is empty, so there\'s nothing to sell yet.</div>');
   }
@@ -412,18 +455,18 @@
   function settings() {
     var info = S.catalogInfo(), rate = S.state.settings.buyRate || 0.5;
     return '<h1>More</h1>' +
-      '<div class="panel"><h3>Card catalogue</h3><p>' + info.cards.toLocaleString() + ' cards in ' + info.sets + ' sets' + (info.generated ? ', updated ' + esc(info.generated) : '') + '. Sports: ' + info.sports.map(sportName).join(', ') + '.</p>' +
+      '<details class="panel"><summary><b>Card catalogue</b></summary><p>' + info.cards.toLocaleString() + ' cards in ' + info.sets + ' sets' + (info.generated ? ', updated ' + esc(info.generated) : '') + '. Sports: ' + info.sports.map(sportName).join(', ') + '.</p>' +
       (info.sample ? '<p class="muted small">This is the starter catalogue. Run the importer in the <code>tools</code> folder to load every card from completecards.com.au, then reopen the app. You can also load a catalogue file here for this device only.</p>' : '') +
       '<div class="btnrow"><label class="btn file">Load catalogue file (.json)<input type="file" accept=".json,.js,application/json" id="catFile"></label>' +
-      (localStorage.getItem('cc-collector-catalog') ? '<button class="btn" id="catReset">Use the built-in catalogue</button>' : '') + '</div></div>' +
+      (localStorage.getItem('cc-collector-catalog') ? '<button class="btn" id="catReset">Use the built-in catalogue</button>' : '') + '</div></details>' +
       '<div class="panel"><h3>Backup</h3><p class="muted small">Your collection is saved in this browser on this device. Export a backup to move it to another device or keep it safe.</p>' +
       '<div class="btnrow"><button class="btn" id="bExport">Export backup</button><label class="btn file">Import backup<input type="file" accept=".json,application/json" id="bImport"></label><button class="btn" id="bCsv">Export collection CSV</button></div></div>' +
-      '<div class="panel"><h3>Sell list guide</h3><label>Guide offer as a share of value: <b id="rateV">' + Math.round(rate * 100) + '%</b><input type="range" min="10" max="100" step="5" value="' + Math.round(rate * 100) + '" id="rate"></label></div>' +
-      '<div class="panel"><h3>Condition scale</h3><table class="ctable compact"><tbody>' + S.CONDITIONS.map(function (k) {
+      '<div class="panel"><h3>Sell</h3><div class="btnrow"><a class="btn primary" href="#/sell">Build a sell list</a></div><label>Guide offer as a share of value: <b id="rateV">' + Math.round(rate * 100) + '%</b><input type="range" min="10" max="100" step="5" value="' + Math.round(rate * 100) + '" id="rate"></label></div>' +
+      '<details class="panel"><summary><b>Condition scale</b></summary><table class="ctable compact"><tbody>' + S.CONDITIONS.map(function (k) {
         return '<tr><td>' + '★'.repeat(k.stars) + '</td><td>' + esc(k.name) + '</td><td>' + k.range + ' of Mint value</td></tr>';
-      }).join('') + '</tbody></table><p class="muted small">From the ' + cc(S.links.condition(), 'Complete Cards condition guide', '') + '. Values use the middle of each range.</p></div>' +
+      }).join('') + '</tbody></table><p class="muted small">From the ' + cc(S.links.condition(), 'Complete Cards condition guide', '') + '. Values use the middle of each range.</p></details>' +
       '<div class="panel"><h3>Complete Cards</h3><div class="btnrow">' + cc(S.links.home(), 'Website') + cc(S.links.shop(), 'Shop cards') + cc(S.links.sell(), 'Sell your cards') + cc(S.links.condition(), 'Card condition') + cc(S.links.contact(), 'Contact us') + '</div></div>' +
-      '<div class="panel"><h3>Install on your phone</h3><p class="muted small">When the app is on a website, open it in your phone\'s browser and choose "Add to Home Screen". It then opens like an app and works offline.</p></div>' +
+      '<div class="panel"><h3>Install on your phone</h3><p class="muted small">In your phone\'s browser menu choose "Add to Home Screen". It then opens like an app.</p></div>' +
       '<div class="panel danger"><h3>Reset</h3><button class="btn" id="bReset">Delete my collection on this device</button></div>';
   }
   function readFile(input, fn) {
@@ -487,7 +530,7 @@
       case 'browse': html = browse(parts); break;
       case 'set': html = setView(parts); break;
       case 'card': html = cardView(parts); break;
-      case 'collection': html = collection(); break;
+      case 'collection': if (parts[1] === 'sets') { name = 'sets'; html = setsView(); } else html = collection(); break;
       case 'sets': html = setsView(); break;
       case 'wishlist': html = wishlist(); break;
       case 'search': html = search(parts.slice(1).join('/')); break;
@@ -497,10 +540,13 @@
       default: name = 'home'; html = home();
     }
     if (name !== 'search' && document.activeElement !== document.getElementById('searchInput')) document.getElementById('searchInput').value = '';
-    var tab = { set: 'browse', card: 'browse', search: 'browse' }[name] || name;
+    var tab = { set: 'browse', card: 'browse', search: 'browse', sets: 'collection', sell: 'collection' }[name] || name;
     document.querySelectorAll('#tabs a').forEach(function (a) { a.classList.toggle('on', a.dataset.tab === tab); });
     view.innerHTML = html;
+    counts();
     bindTiles(view);
+    view.querySelectorAll('[data-more]').forEach(function (b) { b.onclick = function () { var y = window.scrollY; pageLimit += 40; render(); window.scrollTo(0, y); }; });
+    view.querySelectorAll('.crow [data-act="wish"]').forEach(function (b) { b.onclick = function () { S.toggleWish(b.closest('[data-card]').dataset.card); render(); }; });
     if (name === 'set') bindSet(parts);
     if (name === 'card') bindCard(parts);
     if (name === 'collection') bindCollection();
@@ -519,6 +565,7 @@
   }
   var lastHash = null;
   window.addEventListener('hashchange', function () {
+    if (location.hash !== lastHash) pageLimit = 40;
     render();
     if (location.hash !== lastHash) { window.scrollTo(0, 0); lastHash = location.hash; }
   });

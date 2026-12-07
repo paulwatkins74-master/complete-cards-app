@@ -487,3 +487,54 @@ details.more-detail .panel { box-shadow: none; border: 1px solid var(--line); ma
 .join-wait{margin-top:.7rem}
 @media (min-width:700px){.join-modal{align-items:center}}
 @media (max-width:480px){.acct{padding:.3rem .55rem;font-size:.78rem;margin-left:.25rem}}
+
+/* ---- screen review (Galaxy Fold): my cards, compact rows, short pages ---- */
+.tabs .ic { position: relative; }
+.tab-n { position: absolute; top: -6px; left: 60%; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #D4AF37; color: #001635;
+  font: 800 10px/17px system-ui, sans-serif; font-style: normal; text-align: center; }
+.mine { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 6px; }
+.mine-box { display: flex; flex-direction: column; padding: 14px; border-radius: var(--radius); background: var(--navy); color: #fff; box-shadow: var(--shadow); }
+.mine-box.wish { background: #fff; color: var(--navy); border: 2px solid #D4AF37; }
+.mine-box:hover { text-decoration: none; filter: brightness(1.05); }
+.mine-box small { opacity: .8; font-weight: 700; text-transform: uppercase; font-size: .7rem; letter-spacing: .04em; }
+.mine-box b { font-size: 1.45rem; margin: 2px 0; }
+.mine-box span { font-size: .85rem; opacity: .9; }
+.hscroll { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x mandatory; }
+.hcard { flex: 0 0 92px; scroll-snap-align: start; color: var(--text); }
+.hcard img, .hcard .cimg { width: 92px; height: 128px; object-fit: cover; border-radius: 6px; display: block; background: var(--bg2); }
+.hcard small { display: block; font-size: .75rem; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mytabs { display: flex; margin: 4px 0 12px; width: 100%; }
+.mytabs a { flex: 1; text-align: center; padding: 8px 6px; border-radius: 8px; color: var(--muted); font-weight: 700; font-size: .9rem; }
+.mytabs a:hover { text-decoration: none; }
+.mytabs a.on { background: #fff; color: var(--navy); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.mytabs .n { display: inline-block; min-width: 20px; padding: 0 5px; border-radius: 9px; background: var(--bg2); font-size: .78rem; }
+.mytabs a.on .n { background: var(--green); color: #fff; }
+.sumline { display: flex; gap: 8px; margin: 0 0 10px; }
+.sumline > div { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; box-shadow: var(--shadow); }
+.sumline small { display: block; color: var(--muted); font-size: .72rem; }
+.sumline b { font-size: 1.1rem; }
+.crows { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.crow { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.crow-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.crow-name { font-weight: 700; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crow-main .pill { align-self: flex-start; }
+.crow-ctl { display: flex; gap: 6px; margin-top: 3px; }
+.crow-ctl select { padding: 3px 6px; font-size: .82rem; max-width: 140px; }
+.crow-ctl .qty { width: 52px; padding: 3px 6px; font-size: .82rem; }
+.crow-side { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.crow-side .btn { min-width: 0; }
+.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.more-row { text-align: center; margin: 14px 0; }
+details.panel > summary { cursor: pointer; padding: 2px 0; }
+details.panel[open] > summary { margin-bottom: 8px; }
+.toolbar select { max-width: 160px; }
+@media (max-width: 640px) {
+  .sethead h1 { font-size: 1.35rem; }
+  .toolbar .seg button { padding: 6px 9px; }
+}
+.setgrid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.setcard { grid-template-columns: 38px 1fr; gap: 8px; padding: 8px; }
+.setcard img, .setcard .noimg { width: 38px; height: 53px; }
+.setcard b { font-size: .85rem; line-height: 1.2; }
+.setcard small { margin: 2px 0 4px; font-size: .72rem; }
+.toolbar input[type=search] { flex: 1 1 110px; min-width: 0; }
